@@ -1,4 +1,4 @@
 ﻿router,display_name,model_version,provider,total,correct,failures,accuracy,macro_f1,mean_latency_ms,median_latency_ms,prompt_tokens,completion_tokens,usage_calls_captured,api_cost_usd,cost_status
 jev_0.8b_v3,Jev-Style 0.8B v3,chaoliangUNSW/Jev-Style-0.8B-Decision-v3,local,42,30,0,0.714286,0.687037,806.51331,821.2765,,,0,0.0,no per-request API fee; local compute/electricity not priced
-llm_qwen/qwen3.8-27b_groq,GPT-OSS-120B via Groq,qwen/qwen3.8-27b,Groq,42,39,0,0.928571,0.927457,5704.920452,7151.3655,,,0,,not_available: token usage and/or token prices not configured
+llm_qwen/qwen3.8-27b_groq,qwen/qwen3.8-27b via Groq,qwen/qwen3.8-27b,Groq,42,39,0,0.928571,0.927457,5704.920452,7151.3655,,,0,,not_available: token usage and/or token prices not configured
 rule_based,Rule-Based baseline,project rules (current revision),local,42,40,0,0.952381,0.952137,0.018976,0.018,,,0,0.0,no per-request API fee; local compute/electricity not priced
