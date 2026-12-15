@@ -1,0 +1,4 @@
+﻿url,owner,purpose,permission_evidence,access_method,content_type,review_date,status,notes
+https://www.tgju.org/currency,TGJU,Currency market information,Instructor authorization reported by user,HTTP - pending test,Pending verification,2026-12-14,Registered - not tested,Currency data source
+https://www.tgju.org/gold-chart,TGJU,Gold market information,Instructor authorization reported by user,HTTP - pending test,Pending verification,2026-12-14,Registered - not tested,Gold chart source
+https://www.estjt.ir/category/notices-and-circulars/,Estjt,Gold market notices and circulars,Instructor authorization reported by user,HTTP - pending test,Pending verification,2026-12-14,Registered - not tested,Notices and circulars

@@ -1,0 +1,14 @@
+# Zarvan AI - Core dependencies
+
+# Environment
+ipykernel
+jupyterlab
+
+# Deep Learning
+torch
+torchvision
+torchaudio
+
+# Embedding and Vector Database
+sentence-transformers
+qdrant-client
