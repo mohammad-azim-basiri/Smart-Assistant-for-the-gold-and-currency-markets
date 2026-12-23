@@ -3,16 +3,21 @@ from bs4 import BeautifulSoup
 from html import unescape
 from pathlib import Path
 import csv
+import json
+import time
+import requests
+from datetime import datetime, timezone
+
 
 
 # ==========================================
 # Configuration
 # ==========================================
 
-GOLD_INPUT = "../../data/raw/crawl4ai/tgju_gold.html"
+GOLD_INPUT = "../../data/raw/crawl_data/tgju_gold.html"
 GOLD_OUTPUT = "../../data/processed/gold_prices.csv"
 
-CURRENCY_INPUT = "../../data/raw/crawl4ai/tgju_currency.html"
+CURRENCY_INPUT = "../../data/raw/crawl_data/tgju_currency.html"
 CURRENCY_OUTPUT = "../../data/processed/market_data.csv"
 
 WANTED_SLUGS = None
@@ -23,6 +28,48 @@ CRAWL_TIME = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 # ==========================================
 # Helper Functions
 # ==========================================
+
+
+sources = {
+    "tgju_currency": "https://www.tgju.org/currency",
+    "tgju_gold": "https://www.tgju.org/gold-chart",
+}
+
+raw_dir = Path("../../data/raw/crawl_data")
+raw_dir.mkdir(parents=True, exist_ok=True)
+
+metadata = []
+
+for name, url in sources.items():
+    response = requests.get(
+        url,
+        timeout=30,
+        headers={"User-Agent": "Mozilla/5.0"}
+    )
+    response.raise_for_status()
+
+    html_path = raw_dir / f"{name}.html"
+    html_path.write_bytes(response.content)
+
+    metadata.append({
+        "name": name,
+        "url": url,
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        "status_code": response.status_code,
+        "content_type": response.headers.get("Content-Type"),
+        "html_file": str(html_path),
+        "content_length": len(response.content)
+    })
+
+    print(f"Saved: {html_path}")
+    time.sleep(2)
+
+with open(raw_dir / "crawl_metadata.json", "w", encoding="utf-8") as f:
+    json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+print("\nRaw snapshots saved successfully.")
+
+
 
 def clean_text(element):
     """Extract text from an HTML element."""

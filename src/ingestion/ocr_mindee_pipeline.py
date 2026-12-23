@@ -40,7 +40,7 @@ except ImportError:
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_IMAGES = PROJECT_ROOT / "data/raw/crawl_data/images"
-DEFAULT_OUTPUT = PROJECT_ROOT / "data/interim/image_processing/documents.jsonl"
+DEFAULT_OUTPUT = PROJECT_ROOT / "data/raw/crawl_data/interim/image_processing/documents.jsonl"
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
 # Keep only the Mindee fields needed to identify and understand a document.

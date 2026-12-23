@@ -1,0 +1,191 @@
+{
+  "split": "dev",
+  "total_cases": 100,
+  "methods": {
+    "fixed": {
+      "total_labels": 129,
+      "valid_labels": 120,
+      "missing_labels": 9,
+      "wrong_document_labels": 0,
+      "cases_with_missing_labels": 9
+    },
+    "semantic": {
+      "total_labels": 121,
+      "valid_labels": 112,
+      "missing_labels": 9,
+      "wrong_document_labels": 0,
+      "cases_with_missing_labels": 9
+    },
+    "structure": {
+      "total_labels": 129,
+      "valid_labels": 120,
+      "missing_labels": 9,
+      "wrong_document_labels": 0,
+      "cases_with_missing_labels": 9
+    }
+  },
+  "issues": [
+    {
+      "case_id": "retrieval_047",
+      "method": "fixed",
+      "chunk_id": "cbc0542eb633aee0c318",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_048",
+      "method": "fixed",
+      "chunk_id": "e92e0862731b75dd54fa",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_054",
+      "method": "fixed",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_074",
+      "method": "fixed",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_075",
+      "method": "fixed",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_077",
+      "method": "fixed",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_079",
+      "method": "fixed",
+      "chunk_id": "cbc0542eb633aee0c318",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_082",
+      "method": "fixed",
+      "chunk_id": "e92e0862731b75dd54fa",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_083",
+      "method": "fixed",
+      "chunk_id": "6a64dc1db195303d9969",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_047",
+      "method": "semantic",
+      "chunk_id": "cbc0542eb633aee0c318",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_048",
+      "method": "semantic",
+      "chunk_id": "e92e0862731b75dd54fa",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_054",
+      "method": "semantic",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_074",
+      "method": "semantic",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_075",
+      "method": "semantic",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_077",
+      "method": "semantic",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_079",
+      "method": "semantic",
+      "chunk_id": "cbc0542eb633aee0c318",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_082",
+      "method": "semantic",
+      "chunk_id": "e92e0862731b75dd54fa",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_083",
+      "method": "semantic",
+      "chunk_id": "6a64dc1db195303d9969",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_047",
+      "method": "structure",
+      "chunk_id": "cbc0542eb633aee0c318",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_048",
+      "method": "structure",
+      "chunk_id": "e92e0862731b75dd54fa",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_054",
+      "method": "structure",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_074",
+      "method": "structure",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_075",
+      "method": "structure",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_077",
+      "method": "structure",
+      "chunk_id": "097c4f6aeda261c85b3a",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_079",
+      "method": "structure",
+      "chunk_id": "cbc0542eb633aee0c318",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_082",
+      "method": "structure",
+      "chunk_id": "e92e0862731b75dd54fa",
+      "issue": "missing_chunk_id"
+    },
+    {
+      "case_id": "retrieval_083",
+      "method": "structure",
+      "chunk_id": "6a64dc1db195303d9969",
+      "issue": "missing_chunk_id"
+    }
+  ]
+}

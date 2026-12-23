@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 from typing import Any
-
+import os
+from dotenv import load_dotenv
 from groq import Groq
 
 from .routes import Route
@@ -90,6 +91,9 @@ confidence scores, or any additional fields.
 """
 
 
+load_dotenv()
+
+
 class LLMRouterError(RuntimeError):
     """Base error for LLM router."""
 
@@ -114,13 +118,28 @@ model_name_sub5="meta-llama/llama-prompt-guard-2-86m"
 
 class LLMRouter:
     """Routes user requests using an LLM hosted on Groq."""
-
     def __init__(
         self,
         client: Any | None = None,
         model: str = model_name_sub1,
     ) -> None:
-        self.client = (client if client is not None else Groq(timeout=45.0, max_retries=3,))
+
+        if client is not None:
+            self.client = client
+        else:
+            api_key = os.getenv("GROQ_API_KEY")
+
+            if not api_key:
+                raise RuntimeError(
+                    "GROQ_API_KEY not found. Check your .env file."
+                )
+
+            self.client = Groq(
+                api_key=api_key,
+                timeout=45.0,
+                max_retries=3,
+            )
+
         self.model = model
 
     def _request_route(self, text: str) -> str:

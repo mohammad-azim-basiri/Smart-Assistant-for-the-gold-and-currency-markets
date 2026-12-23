@@ -340,175 +340,175 @@ def extract_linked_images(soup: BeautifulSoup, base_url: str) -> list[dict[str, 
 # ----------------------------------------------------------------------------
 # OCR محلی (Tesseract) — کامنت شده. جایگزین: ocr_online.py (مدل آنلاین)
 # ----------------------------------------------------------------------------
-#
-# import os
-# import pytesseract
-#
-# TESSERACT_CMD = os.getenv("TESSERACT_CMD")
-#
-# if TESSERACT_CMD:
-#     pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
-#
-# _OCR_STATE: dict[str, Any] = {"reader": None, "key": None, "disabled": False}
-# _OCR_LOCK: asyncio.Lock | None = None
-# SKIP_URL_WORDS = ("logo", "icon", "sprite", "avatar", "favicon", "emoji", "placeholder")
-# # وردپرس: image-300x200.jpg  ->  image.jpg (نسخهٔ اصلی)
-# WP_THUMB_RE = re.compile(r"-\d{2,4}x\d{2,4}(?=\.[A-Za-z]{3,4}(?:\?.*)?$)")
-# TESS_LANGS = {"fa": "fas", "en": "eng", "ar": "ara"}
-# DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-#               "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
-#
-#
-# def _download(url: str, referer: str, user_agent: str | None, proxy: str | None,
-#               timeout: int = 30) -> bytes:
-#     import requests  # از وابستگی‌های crawl4ai است (برای socks5 نیاز به: pip install pysocks)
-#     headers = {"User-Agent": user_agent or DEFAULT_UA, "Referer": referer,
-#                "Accept": "image/*,*/*;q=0.8"}
-#     proxies = {"http": proxy, "https": proxy} if proxy else None
-#     r = requests.get(url, headers=headers, timeout=timeout, proxies=proxies)
-#     r.raise_for_status()
-#     return r.content
-#
-#
-# def _open_image(data: bytes):
-#     from PIL import Image
-#     img = Image.open(io.BytesIO(data))
-#     img.load()
-#     if img.mode in ("RGBA", "LA", "P"):  # شفافیت → پس‌زمینهٔ سفید
-#         img = img.convert("RGBA")
-#         bg = Image.new("RGB", img.size, "white")
-#         bg.paste(img, mask=img.split()[-1])
-#         return bg
-#     return img.convert("RGB")
-#
-#
-# def _init_ocr(args):
-#
-#     import pytesseract  # pip install pytesseract + Tesseract binary + fas/eng traineddata
-#     if args.tesseract_cmd:
-#         pytesseract.pytesseract.tesseract_cmd = args.tesseract_cmd
-#     return pytesseract
-#
-#
-# def _run_ocr(img, args) -> tuple[str, float | None]:
-#     """Tesseract OCR with confidence retained for downstream quality filtering."""
-#     key = (args.ocr_langs, args.tesseract_cmd, args.ocr_psm)
-#     if _OCR_STATE["key"] != key:
-#         _OCR_STATE.update(reader=_init_ocr(args), key=key)
-#     pytesseract = _OCR_STATE["reader"]
-#
-#     from PIL import ImageOps, ImageEnhance, ImageFilter
-#     # gray = ImageOps.grayscale(img)
-#     gray = img
-#
-#     if gray.width < 1800:
-#         scale = 1800 / gray.width
-#         gray = gray.resize((1800, max(1, int(gray.height * scale))))
-#     gray = ImageEnhance.Contrast(gray).enhance(1.6)
-#     gray = gray.filter(ImageFilter.SHARPEN)
-#     lang = "+".join(TESS_LANGS.get(l.strip(), l.strip()) for l in args.ocr_langs.split(",") if l.strip())
-#     config = f"--oem 1 --psm {args.ocr_psm}"
-#     data = pytesseract.image_to_data(gray, lang=lang, config=config, output_type=pytesseract.Output.DICT)
-#     words, confidences = [], []
-#     for token, conf in zip(data.get("text", []), data.get("conf", [])):
-#         token = token.strip()
-#         try:
-#             score = float(conf)
-#         except (TypeError, ValueError):
-#             score = -1
-#         if token and score >= 0:
-#             words.append(token)
-#             confidences.append(score)
-#     # Keep line grouping using image_to_string; confidence is a separate aggregate signal.
-#     text = pytesseract.image_to_string(gray, lang=lang, config=config).strip()
-#     confidence = round(sum(confidences) / len(confidences), 2) if confidences else None
-#     return text, confidence
-#
-#
-# async def ocr_page_images(record: dict[str, Any], args, out_dir: Path) -> list[dict[str, Any]]:
-#     """تصاویر صفحه را دانلود، ذخیره و OCR می‌کند. متن کل در record['ocr_text'] قرار می‌گیرد."""
-#     global _OCR_LOCK
-#     if _OCR_STATE["disabled"]:
-#         return []
-#     if _OCR_LOCK is None:
-#         _OCR_LOCK = asyncio.Lock()  # فقط یک OCR هم‌زمان (Reader ترد-سیف نیست و RAM/VRAM محدود است)
-#
-#     page_url = record["final_url"] or record["url"]
-#     slug = slugify_url(page_url)
-#     img_dir = out_dir / "images" / slug
-#     results: list[dict[str, Any]] = []
-#     seen: set[str] = set()
-#     done = attempts = 0
-#
-#     ordered_images = sorted(record["images"], key=lambda x: (x.get("priority", 50), x.get("source_type", "")))
-#     for im in ordered_images:
-#         if done >= args.ocr_max_images or attempts >= args.ocr_max_images * 4:
-#             break
-#         src = im["src"]
-#         low = src.lower()
-#         if re.search(r"\.(svg|gif|ico)(\?.*)?$", low) or any(w in low for w in SKIP_URL_WORDS):
-#             continue
-#
-#         candidates = [src]
-#         full = WP_THUMB_RE.sub("", src)
-#         if full != src:
-#             candidates.insert(0, full)  # اول نسخهٔ اصلی، اگر نبود thumbnail
-#
-#         data, used, err = None, src, ""
-#         for u in candidates:
-#             attempts += 1
-#             try:
-#                 data = await asyncio.to_thread(_download, u, page_url, args.user_agent, args.proxy)
-#                 used = u
-#                 break
-#             except Exception as e:  # noqa: BLE001
-#                 err = str(e)[:200]
-#         if data is None:
-#             results.append({"src": src, "error": f"download failed: {err}"})
-#             continue
-#
-#         digest = hashlib.sha1(data).hexdigest()
-#         if digest in seen:
-#             continue
-#         seen.add(digest)
-#
-#         try:
-#             img = await asyncio.to_thread(_open_image, data)
-#         except Exception:  # noqa: BLE001
-#             results.append({"src": used, "error": "not a decodable image"})
-#             continue
-#         if img.width < args.ocr_min_size or img.height < args.ocr_min_size:
-#             continue  # آیکن/لوگو/تصویر خیلی کوچک
-#
-#         ext = Path(urlparse(used).path).suffix.lower()
-#         ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff") else ".jpg"
-#         img_dir.mkdir(parents=True, exist_ok=True)
-#         fname = f"{done + 1:02d}_{digest[:8]}{ext}"
-#         (img_dir / fname).write_bytes(data)
-#
-#         async with _OCR_LOCK:
-#             try:
-#                 text, confidence = await asyncio.to_thread(_run_ocr, img, args)
-#             except ImportError as e:
-#                 print(f"[OCR  ] dependency missing for '{args.ocr_engine}': {e}", file=sys.stderr)
-#                 _OCR_STATE["disabled"] = True
-#                 break
-#             except Exception as e:  # noqa: BLE001
-#                 msg = str(e)[:200]
-#                 print(f"[OCR  ] {used}: {msg}", file=sys.stderr)
-#                 results.append({"src": used, "file": f"images/{slug}/{fname}", "error": f"ocr failed: {msg}"})
-#                 continue
-#
-#         done += 1
-#         results.append({
-#             "src": used, "file": f"images/{slug}/{fname}",
-#             "width": img.width, "height": img.height,
-#             "engine": "tesseract", "confidence": confidence, "chars": len(text), "text": text,
-#             "source_type": im.get("source_type", "crawler_media"),
-#         })
-#
-#     record["ocr_text"] = "\n\n".join(f"### {r['src']}\n\n{r['text']}" for r in results if r.get("text"))
-#     return results
+
+import os
+import pytesseract
+
+TESSERACT_CMD = os.getenv("TESSERACT_CMD")
+
+if TESSERACT_CMD:
+    pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
+
+_OCR_STATE: dict[str, Any] = {"reader": None, "key": None, "disabled": False}
+_OCR_LOCK: asyncio.Lock | None = None
+SKIP_URL_WORDS = ("logo", "icon", "sprite", "avatar", "favicon", "emoji", "placeholder")
+# وردپرس: image-300x200.jpg  ->  image.jpg (نسخهٔ اصلی)
+WP_THUMB_RE = re.compile(r"-\d{2,4}x\d{2,4}(?=\.[A-Za-z]{3,4}(?:\?.*)?$)")
+TESS_LANGS = {"fa": "fas", "en": "eng", "ar": "ara"}
+DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+
+
+def _download(url: str, referer: str, user_agent: str | None, proxy: str | None,
+              timeout: int = 30) -> bytes:
+    import requests  # از وابستگی‌های crawl4ai است (برای socks5 نیاز به: pip install pysocks)
+    headers = {"User-Agent": user_agent or DEFAULT_UA, "Referer": referer,
+               "Accept": "image/*,*/*;q=0.8"}
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    r = requests.get(url, headers=headers, timeout=timeout, proxies=proxies)
+    r.raise_for_status()
+    return r.content
+
+
+def _open_image(data: bytes):
+    from PIL import Image
+    img = Image.open(io.BytesIO(data))
+    img.load()
+    if img.mode in ("RGBA", "LA", "P"):  # شفافیت → پس‌زمینهٔ سفید
+        img = img.convert("RGBA")
+        bg = Image.new("RGB", img.size, "white")
+        bg.paste(img, mask=img.split()[-1])
+        return bg
+    return img.convert("RGB")
+
+
+def _init_ocr(args):
+
+    import pytesseract  # pip install pytesseract + Tesseract binary + fas/eng traineddata
+    if args.tesseract_cmd:
+        pytesseract.pytesseract.tesseract_cmd = args.tesseract_cmd
+    return pytesseract
+
+
+def _run_ocr(img, args) -> tuple[str, float | None]:
+    """Tesseract OCR with confidence retained for downstream quality filtering."""
+    key = (args.ocr_langs, args.tesseract_cmd, args.ocr_psm)
+    if _OCR_STATE["key"] != key:
+        _OCR_STATE.update(reader=_init_ocr(args), key=key)
+    pytesseract = _OCR_STATE["reader"]
+
+    from PIL import ImageOps, ImageEnhance, ImageFilter
+    # gray = ImageOps.grayscale(img)
+    gray = img
+
+    if gray.width < 1800:
+        scale = 1800 / gray.width
+        gray = gray.resize((1800, max(1, int(gray.height * scale))))
+    gray = ImageEnhance.Contrast(gray).enhance(1.6)
+    gray = gray.filter(ImageFilter.SHARPEN)
+    lang = "+".join(TESS_LANGS.get(l.strip(), l.strip()) for l in args.ocr_langs.split(",") if l.strip())
+    config = f"--oem 1 --psm {args.ocr_psm}"
+    data = pytesseract.image_to_data(gray, lang=lang, config=config, output_type=pytesseract.Output.DICT)
+    words, confidences = [], []
+    for token, conf in zip(data.get("text", []), data.get("conf", [])):
+        token = token.strip()
+        try:
+            score = float(conf)
+        except (TypeError, ValueError):
+            score = -1
+        if token and score >= 0:
+            words.append(token)
+            confidences.append(score)
+    # Keep line grouping using image_to_string; confidence is a separate aggregate signal.
+    text = pytesseract.image_to_string(gray, lang=lang, config=config).strip()
+    confidence = round(sum(confidences) / len(confidences), 2) if confidences else None
+    return text, confidence
+
+
+async def ocr_page_images(record: dict[str, Any], args, out_dir: Path) -> list[dict[str, Any]]:
+    """تصاویر صفحه را دانلود، ذخیره و OCR می‌کند. متن کل در record['ocr_text'] قرار می‌گیرد."""
+    global _OCR_LOCK
+    if _OCR_STATE["disabled"]:
+        return []
+    if _OCR_LOCK is None:
+        _OCR_LOCK = asyncio.Lock()  # فقط یک OCR هم‌زمان (Reader ترد-سیف نیست و RAM/VRAM محدود است)
+
+    page_url = record["final_url"] or record["url"]
+    slug = slugify_url(page_url)
+    img_dir = out_dir / "images" / slug
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    done = attempts = 0
+
+    ordered_images = sorted(record["images"], key=lambda x: (x.get("priority", 50), x.get("source_type", "")))
+    for im in ordered_images:
+        if done >= args.ocr_max_images or attempts >= args.ocr_max_images * 4:
+            break
+        src = im["src"]
+        low = src.lower()
+        if re.search(r"\.(svg|gif|ico)(\?.*)?$", low) or any(w in low for w in SKIP_URL_WORDS):
+            continue
+
+        candidates = [src]
+        full = WP_THUMB_RE.sub("", src)
+        if full != src:
+            candidates.insert(0, full)  # اول نسخهٔ اصلی، اگر نبود thumbnail
+
+        data, used, err = None, src, ""
+        for u in candidates:
+            attempts += 1
+            try:
+                data = await asyncio.to_thread(_download, u, page_url, args.user_agent, args.proxy)
+                used = u
+                break
+            except Exception as e:  # noqa: BLE001
+                err = str(e)[:200]
+        if data is None:
+            results.append({"src": src, "error": f"download failed: {err}"})
+            continue
+
+        digest = hashlib.sha1(data).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+
+        try:
+            img = await asyncio.to_thread(_open_image, data)
+        except Exception:  # noqa: BLE001
+            results.append({"src": used, "error": "not a decodable image"})
+            continue
+        if img.width < args.ocr_min_size or img.height < args.ocr_min_size:
+            continue  # آیکن/لوگو/تصویر خیلی کوچک
+
+        ext = Path(urlparse(used).path).suffix.lower()
+        ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff") else ".jpg"
+        img_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"{done + 1:02d}_{digest[:8]}{ext}"
+        (img_dir / fname).write_bytes(data)
+
+        async with _OCR_LOCK:
+            try:
+                text, confidence = await asyncio.to_thread(_run_ocr, img, args)
+            except ImportError as e:
+                print(f"[OCR  ] dependency missing for '{args.ocr_engine}': {e}", file=sys.stderr)
+                _OCR_STATE["disabled"] = True
+                break
+            except Exception as e:  # noqa: BLE001
+                msg = str(e)[:200]
+                print(f"[OCR  ] {used}: {msg}", file=sys.stderr)
+                results.append({"src": used, "file": f"images/{slug}/{fname}", "error": f"ocr failed: {msg}"})
+                continue
+
+        done += 1
+        results.append({
+            "src": used, "file": f"images/{slug}/{fname}",
+            "width": img.width, "height": img.height,
+            "engine": "tesseract", "confidence": confidence, "chars": len(text), "text": text,
+            "source_type": im.get("source_type", "crawler_media"),
+        })
+
+    record["ocr_text"] = "\n\n".join(f"### {r['src']}\n\n{r['text']}" for r in results if r.get("text"))
+    return results
 
 
 # ----------------------------------------------------------------------------

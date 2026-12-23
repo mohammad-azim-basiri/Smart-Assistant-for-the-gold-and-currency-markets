@@ -1,6 +1,4 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.local/schemas/chunk-metadata.schema.json",
   "title": "Project 4 Chunk Metadata Schema",
   "description": "Schema for chunk records emitted by phase2_ingestion.py. Fields not emitted by the current implementation are not made mandatory.",
   "type": "object",

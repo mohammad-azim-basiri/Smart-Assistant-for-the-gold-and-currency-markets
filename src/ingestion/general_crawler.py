@@ -10,33 +10,26 @@ general_crawler.py — کرولر عمومی بر پایه Crawl4AI (بدون ن
   - JSON-LD / schema.org (اگر سایت داده ساختاریافته داشته باشد)
   - آیتم‌های تکراری (لیست محصولات، خبرها، کارت‌ها، ...) با تشخیص خودکار
   - لینک‌ها (internal/external) و تصاویر (src, alt)
-  - اختیاری: OCR تصاویر صفحه (مثل اطلاعیه‌های اسکن‌شده) با --ocr
-      نصب EasyOCR (پیش‌فرض):  pip install easyocr
-      یا Tesseract:  pip install pytesseract  +  نصب برنامهٔ Tesseract با داده‌ی زبان fas
-      خروجی: images/<slug>/ (تصاویر)، ocr/<slug>.md (متن) و فیلدهای ocr / ocr_text در JSON
-  - اختیاری: استخراج هوشمند با LLM (مثلاً Ollama لوکال) با --llm
   - اختیاری: خزش عمقی داخل همان دامنه با --depth
 
 نصب:
     pip install -U crawl4ai
     crawl4ai-setup
-
-نمونه‌ها:
-    python general_crawler.py https://example.com
-    python general_crawler.py https://a.com https://b.com -o out
+    نمونه‌ها:
+    python general_crawler.py https://www.tgju.org/gold-chart
+    python general_crawler.py https://www.tgju.org/gold-chart https://www.tgju.org/gold-chart -o out
     python general_crawler.py --urls-file urls.txt --concurrency 3
-    python general_crawler.py https://example.com/blog --depth 2 --max-pages 30
-    python general_crawler.py https://example.com --llm ollama/qwen2.5:3b
+    python general_crawler.py https://talasea.ir/mag/category/news --depth 2 --max-pages 30
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import hashlib
-import io
 import json
 import re
 import sys
+import requests
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -262,209 +255,65 @@ def normalize_images(result_media: dict[str, list[dict]] | None, base_url: str,
 
 
 # ----------------------------------------------------------------------------
-# Optional LLM extraction (works with local Ollama or any LiteLLM provider)
+# Notice images (WordPress: <img class="wp-image-NNNN">) -> save to disk
 # ----------------------------------------------------------------------------
 
-def build_llm_strategy(provider: str, api_token: str | None, instruction: str | None):
-    from pydantic import BaseModel, Field
-    from crawl4ai import LLMConfig, LLMExtractionStrategy
-
-    class Item(BaseModel):
-        name: str | None = Field(None, description="نام/عنوان آیتم")
-        description: str | None = None
-        price: str | None = None
-        date: str | None = None
-        url: str | None = None
-
-    class GenericPage(BaseModel):
-        page_type: str = Field(..., description="article, product_list, product, notice, table, other, ...")
-        title: str | None = None
-        summary: str | None = Field(None, description="خلاصه کوتاه صفحه به زبان خود صفحه")
-        main_points: list[str] = Field(default_factory=list)
-        items: list[Item] = Field(default_factory=list, description="آیتم‌های تکراری صفحه")
-
-    default_instruction = (
-        "From the page content, extract the main information as JSON matching the schema. "
-        "Keep the original language (do not translate). Copy numbers, dates and prices exactly. "
-        "Do not invent anything that is not in the text. Ignore menus, ads and footers."
-    )
-    return LLMExtractionStrategy(
-        llm_config=LLMConfig(provider=provider, api_token=api_token),
-        schema=GenericPage.model_json_schema(),
-        extraction_type="schema",
-        instruction=instruction or default_instruction,
-        input_format="fit_markdown",
-        apply_chunking=True,
-        chunk_token_threshold=1500,
-        overlap_rate=0.1,
-        extra_args={"temperature": 0.0, "max_tokens": 2000},
-    )
-
-
-# ----------------------------------------------------------------------------
-# OCR (optional): download page images and extract text from them
-# ----------------------------------------------------------------------------
-
-_OCR_STATE: dict[str, Any] = {"reader": None, "key": None, "disabled": False}
-_OCR_LOCK: asyncio.Lock | None = None
-IMG_EXT_RE = re.compile(r"\.(png|jpe?g|webp|bmp|tiff?)(\?.*)?$", re.I)
-SKIP_URL_WORDS = ("logo", "icon", "sprite", "avatar", "favicon", "emoji", "placeholder")
-# وردپرس: image-300x200.jpg  ->  image.jpg (نسخهٔ اصلی)
-WP_THUMB_RE = re.compile(r"-\d{2,4}x\d{2,4}(?=\.[A-Za-z]{3,4}(?:\?.*)?$)")
-TESS_LANGS = {"fa": "fas", "en": "eng", "ar": "ara"}
 DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
 
-def extract_linked_images(soup: BeautifulSoup, base_url: str) -> list[dict[str, str]]:
-    """لینک‌هایی که مستقیم به فایل تصویر اشاره می‌کنند (معمولاً نسخهٔ کامل تصویر)."""
-    out = []
-    for a in soup.find_all("a", href=True):
-        if not IMG_EXT_RE.search(a["href"]):
+def _best_img_url(img, base_url: str) -> str | None:
+    """بزرگ‌ترین نسخهٔ موجود در srcset؛ اگر نبود خود src."""
+    best, best_w = None, 0
+    for part in (img.get("srcset") or "").split(","):
+        bits = part.strip().split()
+        if len(bits) == 2 and bits[1][:-1].isdigit() and bits[1].endswith("w"):
+            w = int(bits[1][:-1])
+            if w > best_w:
+                best, best_w = bits[0], w
+    return abs_url(base_url, best or img.get("src") or img.get("data-src"))
+
+
+def find_notice_images(soup: BeautifulSoup, base_url: str) -> list[str]:
+    urls: list[str] = []
+    for img in soup.find_all("img", class_=re.compile(r"^wp-image-\d+$")):
+        if img.find_parent(NOISE_PARENTS):
             continue
-        u = abs_url(base_url, a["href"])
-        if u:
-            img = a.find("img")
-            alt = clean(a.get_text(" ")) or clean(img.get("alt") if img else "")
-            out.append({"src": u, "alt": alt[:200], "desc": ""})
-    return out
+        u = _best_img_url(img, base_url)
+        if u and u not in urls:
+            urls.append(u)
+    return urls
 
 
-def _download(url: str, referer: str, user_agent: str | None, proxy: str | None,
-              timeout: int = 30) -> bytes:
-    import requests  # از وابستگی‌های crawl4ai است (برای socks5 نیاز به: pip install pysocks)
-    headers = {"User-Agent": user_agent or DEFAULT_UA, "Referer": referer,
-               "Accept": "image/*,*/*;q=0.8"}
-    proxies = {"http": proxy, "https": proxy} if proxy else None
-    r = requests.get(url, headers=headers, timeout=timeout, proxies=proxies)
+def _download_image(url: str, referer: str, user_agent: str | None, proxy: str | None) -> bytes:
+    r = requests.get(
+        url, timeout=30,
+        headers={"User-Agent": user_agent or DEFAULT_UA, "Referer": referer},
+        proxies={"http": proxy, "https": proxy} if proxy else None,
+    )
     r.raise_for_status()
+    if not r.headers.get("content-type", "").startswith("image/"):
+        raise ValueError(f"not an image: {r.headers.get('content-type')}")
     return r.content
 
 
-def _open_image(data: bytes):
-    from PIL import Image
-    img = Image.open(io.BytesIO(data))
-    img.load()
-    if img.mode in ("RGBA", "LA", "P"):  # شفافیت → پس‌زمینهٔ سفید
-        img = img.convert("RGBA")
-        bg = Image.new("RGB", img.size, "white")
-        bg.paste(img, mask=img.split()[-1])
-        return bg
-    return img.convert("RGB")
-
-
-def _init_ocr(args):
-    if args.ocr_engine == "easyocr":
-        import easyocr  # pip install easyocr  (بار اول مدل‌ها دانلود می‌شوند)
-        langs = [l.strip() for l in args.ocr_langs.split(",") if l.strip()]
-        return easyocr.Reader(langs, gpu=args.ocr_gpu, verbose=False)
-    import pytesseract  # pip install pytesseract + نصب برنامهٔ Tesseract و داده‌ی fas
-    if args.tesseract_cmd:
-        pytesseract.pytesseract.tesseract_cmd = args.tesseract_cmd
-    return pytesseract
-
-
-def _run_ocr(img, args) -> str:
-    key = (args.ocr_engine, args.ocr_langs, args.ocr_gpu, args.tesseract_cmd)
-    if _OCR_STATE["key"] != key:
-        _OCR_STATE.update(reader=_init_ocr(args), key=key)
-    reader = _OCR_STATE["reader"]
-
-    if args.ocr_engine == "easyocr":
-        import numpy as np
-        lines = reader.readtext(np.array(img), detail=0, paragraph=True)
-        return "\n".join(l.strip() for l in lines if l and l.strip())
-
-    from PIL import ImageOps
-    gray = ImageOps.grayscale(img)
-    if gray.width < 1000:  # بزرگ‌کردن تصویرهای کوچک دقت Tesseract را بالا می‌برد
-        gray = gray.resize((1000, int(gray.height * 1000 / gray.width)))
-    lang = "+".join(TESS_LANGS.get(l.strip(), l.strip()) for l in args.ocr_langs.split(",") if l.strip())
-    return reader.image_to_string(gray, lang=lang).strip()
-
-
-async def ocr_page_images(record: dict[str, Any], args, out_dir: Path) -> list[dict[str, Any]]:
-    """تصاویر صفحه را دانلود، ذخیره و OCR می‌کند. متن کل در record['ocr_text'] قرار می‌گیرد."""
-    global _OCR_LOCK
-    if _OCR_STATE["disabled"]:
-        return []
-    if _OCR_LOCK is None:
-        _OCR_LOCK = asyncio.Lock()  # فقط یک OCR هم‌زمان (Reader ترد-سیف نیست و RAM/VRAM محدود است)
-
+async def save_notice_images(record: dict[str, Any], args, out_dir: Path) -> None:
     page_url = record["final_url"] or record["url"]
     slug = slugify_url(page_url)
     img_dir = out_dir / "images" / slug
-    results: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    done = attempts = 0
-
-    for im in record["images"]:
-        if done >= args.ocr_max_images or attempts >= args.ocr_max_images * 4:
-            break
-        src = im["src"]
-        low = src.lower()
-        if re.search(r"\.(svg|gif|ico)(\?.*)?$", low) or any(w in low for w in SKIP_URL_WORDS):
-            continue
-
-        candidates = [src]
-        full = WP_THUMB_RE.sub("", src)
-        if full != src:
-            candidates.insert(0, full)  # اول نسخهٔ اصلی، اگر نبود thumbnail
-
-        data, used, err = None, src, ""
-        for u in candidates:
-            attempts += 1
-            try:
-                data = await asyncio.to_thread(_download, u, page_url, args.user_agent, args.proxy)
-                used = u
-                break
-            except Exception as e:  # noqa: BLE001
-                err = str(e)[:200]
-        if data is None:
-            results.append({"src": src, "error": f"download failed: {err}"})
-            continue
-
-        digest = hashlib.sha1(data).hexdigest()
-        if digest in seen:
-            continue
-        seen.add(digest)
-
+    saved = []
+    for u in record["notice_images"]:
+        name = Path(urlparse(u).path).name or "image.jpg"
+        path = img_dir / name
         try:
-            img = await asyncio.to_thread(_open_image, data)
-        except Exception:  # noqa: BLE001
-            results.append({"src": used, "error": "not a decodable image"})
-            continue
-        if img.width < args.ocr_min_size or img.height < args.ocr_min_size:
-            continue  # آیکن/لوگو/تصویر خیلی کوچک
-
-        ext = Path(urlparse(used).path).suffix.lower()
-        ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff") else ".jpg"
-        img_dir.mkdir(parents=True, exist_ok=True)
-        fname = f"{done + 1:02d}_{digest[:8]}{ext}"
-        (img_dir / fname).write_bytes(data)
-
-        async with _OCR_LOCK:
-            try:
-                text = await asyncio.to_thread(_run_ocr, img, args)
-            except ImportError as e:
-                print(f"[OCR  ] dependency missing for '{args.ocr_engine}': {e}", file=sys.stderr)
-                _OCR_STATE["disabled"] = True
-                break
-            except Exception as e:  # noqa: BLE001
-                msg = str(e)[:200]
-                print(f"[OCR  ] {used}: {msg}", file=sys.stderr)
-                results.append({"src": used, "file": f"images/{slug}/{fname}", "error": f"ocr failed: {msg}"})
-                continue
-
-        done += 1
-        results.append({
-            "src": used, "file": f"images/{slug}/{fname}",
-            "width": img.width, "height": img.height,
-            "engine": args.ocr_engine, "chars": len(text), "text": text,
-        })
-
-    record["ocr_text"] = "\n\n".join(f"### {r['src']}\n\n{r['text']}" for r in results if r.get("text"))
-    return results
+            if not path.exists():
+                data = await asyncio.to_thread(_download_image, u, page_url, args.user_agent, args.proxy)
+                img_dir.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            saved.append({"url": u, "file": f"images/{slug}/{name}"})
+        except Exception as e:  # noqa: BLE001
+            print(f"[IMG  ] {u}: {str(e)[:150]}", file=sys.stderr)
+    record["notice_images"] = saved
 
 
 # ----------------------------------------------------------------------------
@@ -493,21 +342,12 @@ def build_page_record(res, args) -> dict[str, Any]:
         "repeated_items": detect_repeated_items(soup, url),
         "links": normalize_links(getattr(res, "links", None), url, args.max_links),
         "images": normalize_images(getattr(res, "media", None), url, args.max_images),
+        "notice_images": find_notice_images(soup, url),
         "word_count": len((fit_md or raw_md).split()),
     }
-    if args.ocr:  # لینک‌های مستقیم به تصویر کامل (مثلاً کلیک روی thumbnail) اولویت دارند
-        known = {i["src"] for i in record["images"]}
-        extra = [li for li in extract_linked_images(soup, url) if li["src"] not in known]
-        record["images"] = extra + record["images"]
     if args.raw_markdown:
         record["markdown_raw"] = raw_md
 
-    if args.llm:
-        extracted = getattr(res, "extracted_content", None)
-        try:
-            record["llm_extraction"] = json.loads(extracted) if extracted else None
-        except (json.JSONDecodeError, TypeError):
-            record["llm_extraction"] = extracted
     return record
 
 
@@ -518,14 +358,25 @@ def save_record(record: dict[str, Any], out_dir: Path) -> str:
     (out_dir / "json" / f"{slug}.json").write_text(
         json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     (out_dir / "markdown" / f"{slug}.md").write_text(record["markdown"] or "", encoding="utf-8")
-    if record.get("ocr_text"):
-        (out_dir / "ocr").mkdir(parents=True, exist_ok=True)
-        (out_dir / "ocr" / f"{slug}.md").write_text(record["ocr_text"], encoding="utf-8")
-    with (out_dir / "index.jsonl").open("a", encoding="utf-8") as f:
-        f.write(json.dumps({
-            "url": record["final_url"], "title": record["metadata"].get("title"),
-            "status": record["status_code"], "words": record["word_count"], "file": slug,
-        }, ensure_ascii=False) + "\n")
+
+    index_path = out_dir / "index.jsonl"
+    entries: dict[str, dict[str, Any]] = {}
+    if index_path.exists():
+        for line in index_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line)
+                entries[e["file"]] = e  # کلید یکتا: slug صفحه
+            except (json.JSONDecodeError, KeyError):
+                continue
+    entries[slug] = {
+        "url": record["final_url"], "title": record["metadata"].get("title"),
+        "status": record["status_code"], "words": record["word_count"], "file": slug,
+    }
+    index_path.write_text(
+        "\n".join(json.dumps(e, ensure_ascii=False) for e in entries.values()) + "\n",
+        encoding="utf-8")
     return slug
 
 
@@ -549,8 +400,6 @@ def make_run_config(args) -> CrawlerRunConfig:
         magic=args.magic,
         verbose=False,
     )
-    if args.llm:
-        kwargs["extraction_strategy"] = build_llm_strategy(args.llm, args.llm_token, args.llm_instruction)
 
     if args.depth > 0:
         from crawl4ai.deep_crawling import BFSDeepCrawlStrategy
@@ -598,16 +447,17 @@ async def crawl_one(crawler: AsyncWebCrawler, url: str, base_kwargs: dict[str, A
             print(f"[FAIL ] {res.url}: {getattr(res, 'error_message', '')}", file=sys.stderr)
             continue
         record = build_page_record(res, args)
-        ocr_note = ""
-        if args.ocr:
-            record["ocr"] = await ocr_page_images(record, args, out_dir)
-            n_ok = sum(1 for r in record["ocr"] if r.get("text"))
-            ocr_note = f", {n_ok} OCR image(s)"
+
+        record = build_page_record(res, args)
+        if record["notice_images"]:
+            await save_notice_images(record, args, out_dir)
+        slug = save_record(record, out_dir)
+
         slug = save_record(record, out_dir)
         saved += 1
         print(f"[ OK  ] {res.url}  ->  {slug}  "
               f"({record['word_count']} words, {len(record['tables'])} tables, "
-              f"{len(record['repeated_items'])} item-groups{ocr_note})")
+              f"{len(record['repeated_items'])} item-groups)")
     return saved
 
 
@@ -643,7 +493,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="General-purpose crawler built on Crawl4AI")
     p.add_argument("urls", nargs="*", help="one or more URLs")
     p.add_argument("--urls-file", help="text file with one URL per line")
-    p.add_argument("-o", "--output", default="crawl_output", help="output directory")
+    p.add_argument("-o", "--output", default="../../data/raw/crawl_data", help="output directory")
     p.add_argument("--depth", type=int, default=0, help="BFS depth inside the same domain (0 = single page)")
     p.add_argument("--max-pages", type=int, default=20, help="page cap for deep crawl")
     p.add_argument("--concurrency", type=int, default=2, help="parallel start URLs")
@@ -660,18 +510,7 @@ def parse_args() -> argparse.Namespace:
                    choices=["commit", "domcontentloaded", "load", "networkidle"],
                    help="navigation completion event")
     p.add_argument("--retries", type=int, default=2, help="retries per URL on failure")
-    # OCR
-    p.add_argument("--ocr", action="store_true", help="download page images and OCR them")
-    p.add_argument("--ocr-engine", choices=["easyocr", "tesseract"], default="easyocr")
-    p.add_argument("--ocr-langs", default="fa,en", help="comma-separated language codes (fa,en,ar)")
-    p.add_argument("--ocr-gpu", action="store_true", help="use GPU for EasyOCR (default CPU)")
-    p.add_argument("--ocr-max-images", type=int, default=10, help="max images OCR'd per page")
-    p.add_argument("--ocr-min-size", type=int, default=200,
-                   help="skip images smaller than this (px) in width or height")
-    p.add_argument("--tesseract-cmd", help=r"path to tesseract.exe, e.g. C:\Program Files\Tesseract-OCR\tesseract.exe")
-    p.add_argument("--llm", help="LLM provider for smart extraction, e.g. ollama/qwen2.5:3b or openai/gpt-4o-mini")
-    p.add_argument("--llm-token", help="API token (not needed for Ollama)")
-    p.add_argument("--llm-instruction", help="custom extraction instruction for the LLM")
+
     return p.parse_args()
 
 

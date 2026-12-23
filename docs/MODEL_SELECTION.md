@@ -1,3 +1,5 @@
+
+
 # Zarvan AI — Model Selection Report
 
 ## 1. Purpose
@@ -41,7 +43,15 @@ Convert user queries and document chunks into numerical vectors for semantic ret
 
 `BAAI/bge-m3` has been successfully loaded and tested on the project's GPU.
 
-This is an initial candidate, not a final selection. It must be compared with other suitable candidates using the project's retrieval benchmark.
+A controlled embedding comparison (Phase 4A) was conducted using Semantic Chunking to isolate the effect of the embedding model. The evaluation used 90 answerable development queries and 478 semantic chunks.
+
+The comparison showed that E5-small achieved better MRR@10 (0.8054 vs. 0.7872) and nDCG@10 (0.8071 vs. 0.7881), as well as lower total mean latency (19.143 ms vs. 41.143 ms). BGE-M3 achieved slightly higher Recall@10 (0.9278 vs. 0.9185).
+
+Despite E5-small's advantages in ranking metrics and latency, `BAAI/bge-m3` is retained as the selected embedding model for the current implementation. This decision prioritizes continuity with the existing pipeline and Qdrant collection, which already uses 1024-dimensional BGE-M3 vectors, and avoids unnecessary migration and re-indexing.
+
+This selection is an architectural and implementation decision, not a claim that BGE-M3 outperformed E5-small in the Phase 4A benchmark.
+
+Detailed experimental results are documented in `reports/PHASE4A_EMBEDDING_COMPARISON_REPORT_FA.md`.
 
 ### 3.2. Reranker Model
 
@@ -146,8 +156,8 @@ All evidence must be traceable to its original source. Missing or unverified inf
 ## 6. Current Selection Status
 
 | Model role | Current status |
-|---|--|
-| Embedding | BGE-M3 |
+|---|---|
+| Embedding | BGE-M3 (selected for the current implementation). |
 | Reranker | Not selected. |
 | Generation LLM | qwen/qwen3.8-27b |
 | Judge LLM | Not selected. |
@@ -193,3 +203,4 @@ This decision is based on the current 42-example benchmark and should be revisit
 ### Known Trade-off
 
 The selected LLM Router has significantly higher inference latency than the Rule-Based baseline. This trade-off is accepted in favor of semantic flexibility and expected generalization.
+
