@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "gmail_draft_response",
+  "description": "خروجی ابزار ساخت پیش‌نویس Gmail (create_gmail_draft)",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "ok"
+        },
+        "source": {
+          "const": "Gmail"
+        },
+        "sent": {
+          "const": false
+        },
+        "draft_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "source",
+        "sent",
+        "draft_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "error"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

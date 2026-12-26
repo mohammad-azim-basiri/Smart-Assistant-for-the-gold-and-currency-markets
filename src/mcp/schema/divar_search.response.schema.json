@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "divar_search_response",
+  "description": "خروجی ابزار جست‌وجوی آگهی دیوار (search_divar_ads)",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "ok",
+            "empty"
+          ]
+        },
+        "source": {
+          "const": "Divar"
+        },
+        "retrieved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "seller_asking_price_toman": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^https://divar\\.ir/"
+              }
+            },
+            "required": [
+              "title",
+              "seller_asking_price_toman",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "source",
+        "retrieved_at",
+        "ads",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "clarification",
+            "error"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

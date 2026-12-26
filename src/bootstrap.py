@@ -23,6 +23,7 @@ load_dotenv(PROJECT_ROOT / ".env", override=False)
 # ============================================================
 
 from src.assistant import Assistant
+from src.tool_agent import ToolAgent
 from src.routing.llm_router import LLMRouter
 from src.rag.embedding import EmbeddingModel
 from src.rag.vector_store import (
@@ -452,7 +453,9 @@ def build_application(
 
             top_k=settings.top_k,
 
-            chunker_name=settings.chunker_name
+            chunker_name=settings.chunker_name,
+
+            tool_agent=ToolAgent()
         )
 
         logger.info(

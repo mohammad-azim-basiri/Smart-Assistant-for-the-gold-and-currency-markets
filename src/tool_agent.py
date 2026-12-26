@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -76,6 +77,13 @@ You cannot send email, contact sellers, buy, sell or make payments."""
 
 # ---------------------------- بررسی‌های Host ----------------------------
 
+EMAIL_WORDS = ("ایمیل", "email", "جیمیل", "gmail", "پیش نویس", "پیشنویس", "draft")
+
+
+def is_email_request(message: str) -> bool:
+    return any(w in normalize(message) for w in EMAIL_WORDS)
+
+
 def check_intent(name: str, args: dict, message: str) -> str | None:
     """دلیل رد درخواست را برمی‌گرداند؛ None یعنی مجاز است."""
     text = normalize(message)
@@ -93,8 +101,7 @@ def check_intent(name: str, args: dict, message: str) -> str | None:
             return "حداقل قیمت نمی‌تواند از حداکثر قیمت بیشتر باشد."
 
     if name == "create_gmail_draft":
-        words = ("ایمیل", "email", "جیمیل", "gmail", "پیش نویس", "پیشنویس", "draft")
-        if not any(w in text for w in words):
+        if not is_email_request(message):
             return "درخواست صریحی برای ساخت پیش‌نویس ایمیل دیده نشد."
         allowed = {a.strip().casefold() for a in
                    os.getenv("GMAIL_ALLOWED_RECIPIENTS", "").split(",") if a.strip()}
@@ -109,7 +116,8 @@ def check_intent(name: str, args: dict, message: str) -> str | None:
 
 def ask_confirmation(preview: str) -> bool:
     print(preview)
-    return input("این پیش‌نویس ساخته شود؟ (بله/خیر): ").strip() == "بله"
+    answer = input("این پیش‌نویس ساخته شود؟ (بله/خیر): ")
+    return answer.strip().casefold() in ("بله", "yes")
 
 
 # ---------------------------- اجرا ----------------------------
@@ -191,9 +199,15 @@ class ToolAgent:
         tools = [{"type": "function", "function":
                   {"name": n, "description": d, "parameters": s}}
                  for n, (d, s) in TOOLS.items()]
+        system = SYSTEM_PROMPT
+        # در درخواست ایمیل فقط ابزار Draft در اختیار مدل است
+        if is_email_request(message):
+            tools = [t for t in tools if t["function"]["name"] == "create_gmail_draft"]
+            system += ("\nWrite the draft in Persian. Do not write any price or number; "
+                       "the application appends the verified gold price itself.")
         response = self.client.chat.completions.create(
             model=self.model, temperature=0, tools=tools, tool_choice="auto",
-            messages=[{"role": "system", "content": SYSTEM_PROMPT},
+            messages=[{"role": "system", "content": system},
                       {"role": "user", "content": message}])
         return response.choices[0].message
 
@@ -259,6 +273,16 @@ class ToolAgent:
         # 4. تأیید کاربر (فقط برای ساخت Draft)
         if name == "create_gmail_draft":
             args["subject"], args["body"] = redact(args["subject"]), redact(args["body"])
+            # قیمت را Host از سرویس خودمان اضافه می‌کند، نه مدل
+            text = normalize(message)
+            if "قیمت" in text and "طلا" in text:
+                asset = "gold_24k" if re.search(r"24\s*عیار", text) else "gold_18k"
+                quote = self.executor("get_latest_quote", {"asset": asset, "market": "gold"})
+                trace["quote"] = quote
+                if quote.get("status") not in ("ok", "stale"):
+                    trace["status"] = "error"
+                    return "قیمت طلا دریافت نشد، بنابراین پیش‌نویس ساخته نشد."
+                args["body"] += "\n\n" + format_answer("get_latest_quote", quote)
             preview = (f"\nگیرنده: {', '.join(args['to'])}\nموضوع: {args['subject']}"
                        f"\nمتن:\n{args['body']}\n")
             confirmed = self.confirm(preview) is True

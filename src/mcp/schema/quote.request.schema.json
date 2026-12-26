@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "quote_request",
+  "description": "ورودی ابزار استعلام قیمت (get_latest_quote)",
+  "type": "object",
+  "properties": {
+    "asset": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "market": {
+      "type": "string",
+      "enum": [
+        "gold",
+        "currency"
+      ]
+    }
+  },
+  "required": [
+    "asset"
+  ],
+  "additionalProperties": false
+}

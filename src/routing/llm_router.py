@@ -15,7 +15,7 @@ ROUTER_SYSTEM_PROMPT = """
 You are a routing classifier for a Persian gold and currency market assistant.
 
 Your task is to classify the user's request into exactly ONE of
-the following six routes.
+the following seven routes.
 
 ROUTES:
 
@@ -37,6 +37,10 @@ even if it requires current market rates.
 For searching, finding, or displaying advertisements on Divar.
 Searching advertisements is allowed even when the user's ultimate
 goal is purchasing something.
+
+7. email
+For explicit requests to write or create an email draft (Gmail).
+Sending a message to a seller is out_of_scope.
 
 5. clarification
 For requests that are ambiguous or lack information essential
@@ -83,6 +87,7 @@ rag
 rate
 calculation
 divar
+email
 clarification
 out_of_scope
 
@@ -235,4 +240,3 @@ class LLMRouter:
 
 class LLMAPIError(LLMRouterError):
     """Raised when a Groq API request fails."""
-

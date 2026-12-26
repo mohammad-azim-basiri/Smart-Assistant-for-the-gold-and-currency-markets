@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "divar_search_request",
+  "description": "ورودی ابزار جست‌وجوی آگهی دیوار (search_divar_ads)",
+  "type": "object",
+  "properties": {
+    "city": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "district": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "gold",
+        "coin",
+        "watch",
+        "antique"
+      ]
+    },
+    "min_price_toman": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_price_toman": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    }
+  },
+  "required": [
+    "city",
+    "category"
+  ],
+  "additionalProperties": false
+}
