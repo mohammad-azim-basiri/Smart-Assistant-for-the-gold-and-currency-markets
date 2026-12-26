@@ -1,4 +1,3 @@
-
 import json
 import time
 import uuid
@@ -48,13 +47,15 @@ class Assistant:
         retriever,
         generator,
         top_k: int = 5,
-        chunker_name: str = "semantic_bge_m3"
+        chunker_name: str = "semantic_bge_m3",
+        tool_agent=None
     ):
         self.router = router
         self.retriever = retriever
         self.generator = generator
         self.top_k = top_k
         self.chunker_name = chunker_name
+        self.tool_agent = tool_agent
 
     @staticmethod
     def _write_trace(trace: dict):
@@ -178,19 +179,17 @@ class Assistant:
                     generation_result.latency_ms
                 )
 
+            elif route in ("rate", "calculation", "divar", "email"):
+
+                if self.tool_agent is None:
+                    answer = "ابزارهای این درخواست در دسترس نیستند."
+                else:
+                    answer = self.tool_agent.run(user_message, trace_id=trace_id)
+
             else:
-                unavailable_handlers = {
-                    "rate": "سرویس دریافت قیمت لحظه‌ای هنوز به دستیار متصل نشده است.",
-                    "calculation": "سرویس محاسبات هنوز به دستیار متصل نشده است.",
-                    "divar": "سرویس جست‌وجوی دیوار هنوز به دستیار متصل نشده است."
-                }
-
-                if route not in unavailable_handlers:
-                    raise ValueError(
-                        f"Unknown route returned by router: {route}"
-                    )
-
-                answer = unavailable_handlers[route]
+                raise ValueError(
+                    f"Unknown route returned by router: {route}"
+                )
 
             total_latency = (
                 time.perf_counter() - total_started
