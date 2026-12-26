@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 from dotenv import load_dotenv
 from src.rag.hybrid_retriever import HybridRetriever
+from src.rag.reranker import build_reranker, RerankingRetriever
 
 # ============================================================
 # PROJECT CONFIGURATION
@@ -425,6 +426,11 @@ def build_application(
             settings,
             components
         )
+
+        reranker = build_reranker(os.getenv("RAG_RERANKER", "none"))
+        if reranker:
+            retriever = RerankingRetriever(retriever, reranker)
+
 
         if not callable(getattr(retriever, "search", None)):
 

@@ -1,0 +1,4 @@
+﻿reranker,queries,recall@5,mrr@10,ndcg@5,ndcg@10,latency_p50_ms,latency_p95_ms,input_tokens,output_tokens,paid_equiv_usd,better,worse,invalid
+none,90,0.8774,0.7886,0.7752,0.8022,0.0,0.0,0,0,0.0,0,0,0
+cross_encoder,90,0.9352,0.888,0.8727,0.8861,10659.7,12046.1,0,0,0.0,30,4,0
+llm,90,0.9574,0.913,0.9051,0.9122,1989.9,5132.8,459236,6849,0.1549,33,6,0

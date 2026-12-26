@@ -227,7 +227,7 @@ class Assistant:
                     "provider": router_provider
                 },
                 "retrieval": {
-                    "method": "dense",
+                    "method": getattr(self.retriever, "name", type(self.retriever).__name__),
                     "chunker_name": self.chunker_name,
                     "top_k": self.top_k,
                     "retrieved_count": len(retrieved_sources),
