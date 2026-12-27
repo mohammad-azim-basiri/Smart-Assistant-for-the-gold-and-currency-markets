@@ -1,10 +1,12 @@
 import json
+import re
 import time
 import uuid
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +23,52 @@ CLARIFICATION_RESPONSE = (
     "برای اینکه بتوانم درخواست شما را درست بررسی کنم، لطفاً سؤال یا منظورتان را "
     "با جزئیات بیشتری بیان کنید."
 )
+
+
+GREETING_RESPONSE = (
+    "سلام! من دستیار هوشمند بازار طلا و ارز هستم. "
+    "می‌توانید قیمت طلا، سکه و ارز را بپرسید یا دربارهٔ بازار سؤال کنید."
+)
+
+FAREWELL_RESPONSE = "خدانگهدار! روز خوبی داشته باشید."
+
+_GREETINGS = (
+    "سلام علیکم", "سلام", "درود", "صبح بخیر", "ظهر بخیر", "عصر بخیر",
+    "وقت بخیر", "روز بخیر", "hello", "hi",
+)
+_FAREWELLS = (
+    "خدا حافظ", "خداحافظ", "خدانگهدار", "خدا نگهدار", "شب بخیر",
+    "فعلا", "بدرود", "goodbye", "bye",
+)
+# واژه‌هایی که کنار سلام و خداحافظی می‌آیند و درخواست تازه‌ای نیستند
+_FILLERS = (
+    "خسته نباشید", "خسته نباشی", "حالت چطوره", "حال شما چطوره", "خوبی",
+    "خوبید", "چطوری", "ممنون", "مرسی", "متشکرم", "جان", "عزیز", "بر شما",
+)
+
+
+def _remove_phrases(text: str, phrases: tuple) -> tuple[str, bool]:
+    found = False
+    for phrase in phrases:
+        text, count = re.subn(rf"(?<!\S){phrase}(?!\S)", " ", text)
+        found = found or count > 0
+    return text, found
+
+
+def detect_greeting(message: str) -> str | None:
+    """فقط وقتی کل پیام سلام یا خداحافظی باشد پاسخ آماده برمی‌گرداند."""
+    text = message.lower().replace("ي", "ی").replace("ك", "ک")
+    text = text.replace("\u200c", " ").replace("\u064b", "")
+    text = " ".join(re.sub(r"[^\w\s]|_", " ", text).split())
+    text, is_farewell = _remove_phrases(text, _FAREWELLS)
+    text, is_greeting = _remove_phrases(text, _GREETINGS)
+    text, _ = _remove_phrases(text, _FILLERS)
+
+    if text.strip():
+        return None
+    if is_farewell:
+        return FAREWELL_RESPONSE
+    return GREETING_RESPONSE if is_greeting else None
 
 
 @dataclass
@@ -77,7 +125,7 @@ class Assistant:
                 ) + "\n"
             )
 
-    def process(self, user_message: str) -> AssistantResponse:
+    def process(self, user_message: str, *, tool_confirm=None) -> AssistantResponse:
 
         total_started = time.perf_counter()
         trace_id = str(uuid.uuid4())
@@ -103,7 +151,17 @@ class Assistant:
             # 1. Router
             router_started = time.perf_counter()
 
-            prediction = self.router.predict(user_message)
+            # سلام و خداحافظی بدون فراخوانی LLM پاسخ داده می‌شود
+            greeting_answer = detect_greeting(user_message)
+
+            prediction = (
+                SimpleNamespace(
+                    route="greeting", latency_ms=0.0,
+                    model="rule-based", provider="local"
+                )
+                if greeting_answer
+                else self.router.predict(user_message)
+            )
 
             router_wall_latency = (
                 time.perf_counter() - router_started
@@ -132,7 +190,10 @@ class Assistant:
             )
 
             # 2. Route handling
-            if route == "out_of_scope":
+            if route == "greeting":
+                answer = greeting_answer
+
+            elif route == "out_of_scope":
                 answer = OUT_OF_SCOPE_RESPONSE
 
             elif route == "clarification":
@@ -184,7 +245,7 @@ class Assistant:
                 if self.tool_agent is None:
                     answer = "ابزارهای این درخواست در دسترس نیستند."
                 else:
-                    answer = self.tool_agent.run(user_message, trace_id=trace_id)
+                    answer = self.tool_agent.run(user_message, trace_id=trace_id, confirm=tool_confirm)
 
             else:
                 raise ValueError(

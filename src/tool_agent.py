@@ -40,8 +40,10 @@ _PRICE = {"type": "integer", "minimum": 0}
 
 TOOLS = {
     "get_latest_quote": (
-        "Current reference price of gold or a currency. "
-        "Assets: gold_18k, gold_24k, usd, eur.",
+        "Latest market price of ANY gold, coin, silver, metal or currency item "
+        "listed on TGJU. asset: gold_18k, gold_24k, usd, eur, or otherwise the "
+        "Persian item name from the user's message without the word قیمت "
+        "(e.g. نقره, سکه امامی, ربع سکه, درهم امارات). Omit market if unsure.",
         _schema({"asset": _STR, "market": _MARKET}, ["asset"]),
     ),
     "calculate_market_value": (
@@ -72,6 +74,12 @@ SYSTEM_PROMPT = """You select tools for a Persian gold and currency assistant.
 Call at most ONE tool. Never invent a city, quantity, asset or email address:
 if required information is missing or the request is ambiguous, do not call a
 tool; ask one short question in Persian instead.
+If the message asks for the value of a quantity (e.g. قیمت ۵ گرم طلا, دو ربع سکه),
+ALWAYS call calculate_market_value with that quantity. For any other price
+question, ALWAYS call get_latest_quote. Do this even for an item you do not
+know or a general name such as نقره or سکه. If the user says طلا without a
+karat, use gold_18k. Never answer yourself that a
+price is unavailable; the tool decides that.
 You cannot send email, contact sellers, buy, sell or make payments."""
 
 
@@ -114,6 +122,58 @@ def check_intent(name: str, args: dict, message: str) -> str | None:
     return None
 
 
+_QUANTITY = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*(کیلوگرم|کیلو|گرم|عدد|تا|دلار|یورو|درهم|پوند|"
+    r"ربع سکه|نیم سکه|سکه)(?![آ-ی])"
+)
+_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩٫", "01234567890123456789.")
+
+
+def find_quantity(message: str) -> str | None:
+    """مقدار صریح در پیام (مثلاً «۵ گرم»)؛ کیلو به گرم تبدیل می‌شود."""
+    text = message.translate(_DIGITS).replace("\u200c", " ")
+    matches = _QUANTITY.findall(text)
+    if len(matches) != 1:
+        return None
+    number, unit = matches[0]
+    if unit.startswith("کیلو"):
+        return format(float(number) * 1000, "g")
+    return number
+
+
+_OUNCE = re.compile(r"(?<![آ-ی])(?:انس|اونس)(?![آ-ی])")
+
+
+def asks_ounce(message: str) -> bool:
+    return bool(_OUNCE.search(message.replace("\u200c", " ")))
+
+
+def is_wrong_substitute(message: str, result: dict) -> bool:
+    """کاربر انس خواسته ولی قیمت قلم دیگری برگشته است."""
+    item = result.get("quote") or result.get("calculation") or {}
+    found = item.get("name") or item.get("asset_name")
+    return bool(found) and asks_ounce(message) and not asks_ounce(found)
+
+
+def fix_tool_choice(name: str, args: dict, message: str) -> tuple[str, dict]:
+    """Host اشتباه‌های رایج مدل را در سؤال‌های محاسباتی اصلاح می‌کند."""
+    if name not in ("get_latest_quote", "calculate_market_value"):
+        return name, args
+    text = normalize(message).translate(_DIGITS)
+    # انس هرگز نباید با طلای ۱۸ یا ۲۴ عیار جایگزین شود
+    if asks_ounce(message):
+        asset = "انس نقره" if "نقره" in text else "انس"
+        args = {k: v for k, v in args.items() if k != "market"} | {"asset": asset}
+    # «طلا» بدون ذکر عیار یعنی طلای ۱۸ عیار
+    if (args.get("asset") == "gold_24k" and "طلا" in text
+            and not re.search(r"(?<!\d)24(?!\d)", text)):
+        args = {**args, "asset": "gold_18k"}
+    quantity = find_quantity(message)
+    if quantity:
+        name, args = "calculate_market_value", {**args, "quantity": quantity}
+    return name, args
+
+
 def ask_confirmation(preview: str) -> bool:
     print(preview)
     answer = input("این پیش‌نویس ساخته شود؟ (بله/خیر): ")
@@ -139,6 +199,12 @@ def execute_tool(name: str, args: dict) -> dict:
 
 
 # ------------------- پاسخ با برچسب منبع (بدون LLM) -------------------
+
+def _money(value: str, currency: str) -> str:
+    number = float(value)
+    text = f"{int(number):,}" if number.is_integer() else f"{number:,.2f}"
+    return f"{text} {'دلار' if currency == 'USD' else 'ریال'}"
+
 
 def format_answer(name: str, result: dict) -> str:
     status = result.get("status")
@@ -173,12 +239,18 @@ def format_answer(name: str, result: dict) -> str:
 
     if name == "get_latest_quote":
         q = result["quote"]
-        answer = f"{q['name']}: {int(float(q['price'])):,} ریال"
+        answer = f"{q['name']}: {_money(q['price'], q.get('currency', 'IRR'))}"
+        for other in q.get("related", []):
+            answer += f"\n{other['name']}: {_money(other['price'], other['currency'])}"
         meta = q
     else:
         c, meta = result["calculation"], result["quote_metadata"]
-        answer = (f"ارزش {c['quantity']} واحد {c['asset_name']}: "
-                  f"{int(float(c['total_value'])):,} ریال\n{result['disclaimer']}")
+        currency = c.get("currency", "IRR")
+        unit = {"gram": "گرم", "coin": "عدد"}.get(c.get("unit"), "واحد")
+        answer = f"ارزش {c['quantity']} {unit} {c['asset_name']}: {_money(c['total_value'], currency)}"
+        if c.get("unit_price"):
+            answer += f"\nقیمت هر {unit}: {_money(c['unit_price'], currency)}"
+        answer += f"\n{result['disclaimer']}"
     if meta.get("is_stale"):
         answer += "\nهشدار: این داده قدیمی است."
     return f"{answer}\n[منبع: {meta['source']} | زمان بازیابی: {meta['retrieved_at']}]"
@@ -211,13 +283,13 @@ class ToolAgent:
                       {"role": "user", "content": message}])
         return response.choices[0].message
 
-    def run(self, message: str, trace_id: str | None = None) -> str:
+    def run(self, message: str, trace_id: str | None = None, confirm=None) -> str:
         started = time.perf_counter()
         trace = {"trace_id": trace_id or str(uuid.uuid4()),
                  "timestamp": datetime.now(timezone.utc).isoformat(),
                  "query": redact(message), "model": self.model, "checks": {}}
         try:
-            answer = self._cycle(message, trace)
+            answer = self._cycle(message, trace, confirm=confirm)
         except Exception as exc:
             trace.update(status="error", error=redact(f"{type(exc).__name__}: {exc}"))
             answer = "اجرای درخواست با خطا مواجه شد. لطفاً دوباره تلاش کنید."
@@ -228,7 +300,7 @@ class ToolAgent:
             file.write(json.dumps(trace, ensure_ascii=False, default=str) + "\n")
         return answer
 
-    def _cycle(self, message: str, trace: dict) -> str:
+    def _cycle(self, message: str, trace: dict, confirm=None) -> str:
         reply = self._ask_model(message)
         calls = reply.tool_calls or []
 
@@ -263,6 +335,8 @@ class ToolAgent:
             trace["schema_errors"] = errors
             return reject("schema", "اطلاعات درخواست کامل یا معتبر نیست. لطفاً دقیق‌تر بنویسید.")
         trace["checks"]["schema"] = True
+        name, args = fix_tool_choice(name, args, message)
+        trace["tool"] = name
 
         # 3. مجوز و Intent
         reason = check_intent(name, args, message)
@@ -285,19 +359,26 @@ class ToolAgent:
                 args["body"] += "\n\n" + format_answer("get_latest_quote", quote)
             preview = (f"\nگیرنده: {', '.join(args['to'])}\nموضوع: {args['subject']}"
                        f"\nمتن:\n{args['body']}\n")
-            confirmed = self.confirm(preview) is True
+            confirmation_handler = confirm if confirm is not None else self.confirm
+            confirmed = confirmation_handler(preview) is True
             trace["confirmed"] = confirmed
             if not confirmed:
                 trace["status"] = "cancelled"
                 return "پیش‌نویس ساخته نشد و ایمیلی هم ارسال نشده است."
 
-        # 5. اجرا و دریافت نتیجه ساخت‌یافته
+        # 5. اجرا و دریافت نتیجه ساخت‌ یافته
         tool_started = time.perf_counter()
         result = self.executor(name, args)
         trace.update(arguments=args, result=result, status=result.get("status"),
                      tool_latency_ms=round((time.perf_counter() - tool_started) * 1000, 2))
 
         # 6. پاسخ با برچسب منبع
+        if name in ("get_latest_quote", "calculate_market_value") and (
+                result.get("error_code") == "asset_not_found"
+                or is_wrong_substitute(message, result)):
+            trace["status"] = "not_found"
+            wanted = "انس" if asks_ounce(message) else args["asset"]
+            return f"[منبع: TGJU] قیمت «{wanted}» در داده‌های دریافت‌شده موجود نیست."
         return format_answer(name, result)
 
 

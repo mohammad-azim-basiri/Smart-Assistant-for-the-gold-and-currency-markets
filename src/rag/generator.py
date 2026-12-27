@@ -1,3 +1,4 @@
+
 import os
 import re
 from pathlib import Path
@@ -40,6 +41,7 @@ def load_system_prompt():
 
 SYSTEM_PROMPT = load_system_prompt()
 
+
 @dataclass
 class GenerationResult:
     answer: str
@@ -50,21 +52,22 @@ class GenerationResult:
     usage: dict | None = None
     latency_ms: float = 0.0
 
+
 class Generator:
 
     def __init__(self):
 
-        api_key = os.getenv("OPENROUTER_API_KEY")
-        self.model = os.getenv("OPENROUTER_MODEL")
+        api_key = os.getenv("GEMINI_API_KEY")
+        self.model = os.getenv("GEMINI_MODEL")
 
         if not api_key or not api_key.strip():
-            raise ValueError("OPENROUTER_API_KEY is missing")
+            raise ValueError("GEMINI_API_KEY is missing")
 
         if not self.model:
-            raise ValueError("OPENROUTER_MODEL is missing")
+            raise ValueError("GEMINI_MODEL is missing")
 
         self.client = OpenAI(
-            base_url="https://openrouter.ai/api/v1",
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
             api_key=api_key.strip(),
             timeout=90.0,
             max_retries=2
@@ -176,7 +179,7 @@ class Generator:
 
         except Exception as exc:
             raise RuntimeError(
-                f"OpenRouter generation failed: "
+                f"Gemini generation failed: "
                 f"{type(exc).__name__}: {exc}"
             ) from exc
 

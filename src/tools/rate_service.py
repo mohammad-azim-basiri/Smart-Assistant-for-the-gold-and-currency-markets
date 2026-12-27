@@ -1,19 +1,27 @@
-"""Read and validate the latest TGJU price snapshots produced by rate_extractor.
+"""Read and validate TGJU price snapshots, refreshing them on demand.
 
-This module deliberately does not crawl the network. It only reads the processed
-CSV files and crawl metadata, making it safe to call from an MCP server.
+Every price query first crawls TGJU (see refresh_snapshots) and then reads the
+processed CSV files. If the crawl fails, the previous snapshot is returned and
+marked stale when it is too old. The health check never crawls.
+
+Environment:
+    RATE_AUTO_CRAWL=0            disable crawling (tests / offline use)
+    RATE_MIN_CRAWL_INTERVAL=10   seconds during which a snapshot is reused
 
 Public API:
     get_latest_price(asset, *, max_age_seconds=1800)
     list_latest_prices(*, market=None, max_age_seconds=1800)
     get_rate_service_health(*, max_age_seconds=1800)
+    refresh_snapshots()
 """
 
 from __future__ import annotations
 import csv
 import json
 import logging
+import os
 import re
+import threading
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -30,6 +38,15 @@ CURRENCY_CSV = PROCESSED_DIR / "market_data.csv"
 CRAWL_METADATA = RAW_DIR / "crawl_metadata.json"
 
 DEFAULT_MAX_AGE_SECONDS = 30 * 60
+MAX_RELATED = 10
+_REFRESH_LOCK = threading.Lock()
+
+# Generic words the LLM may send in English -> Persian text found in CSV names.
+QUERY_WORDS = {"silver": "نقره", "coin": "سکه", "gold": "طلا"}
+# Shown first when a generic query matches several rows.
+PREFERRED_SLUGS = ("geram18", "silver_999", "sekee")
+# Ounce quotes are published in US dollars, not rials.
+USD_SLUGS = {"ons", "silver", "platinum", "palladium"}
 SOURCE_NAME = "TGJU"
 SOURCE_URLS = {
     "gold": "https://www.tgju.org/gold-chart",
@@ -90,6 +107,13 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 def _normalize_digits(value: Any) -> str:
     return str(value if value is not None else "").translate(_DIGIT_TRANSLATION)
+
+
+def _normalize_name(value: Any) -> str:
+    """Normalize digits, Arabic letter forms, half-spaces and whitespace."""
+    text = _normalize_digits(value).casefold()
+    text = text.replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ")
+    return " ".join(text.split())
 
 
 def _parse_decimal(value: Any) -> Decimal | None:
@@ -167,6 +191,30 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
         raise SnapshotUnavailableError(f"Could not read snapshot {path}: {exc}") from exc
 
 
+def refresh_snapshots() -> bool:
+    """Crawl TGJU and rewrite both CSV files. Return False if the crawl failed."""
+    if os.getenv("RATE_AUTO_CRAWL", "1") == "0":
+        return True
+    interval = float(os.getenv("RATE_MIN_CRAWL_INTERVAL", "10"))
+    with _REFRESH_LOCK:
+        times = [
+            _parse_datetime(item.get("retrieved_at"))
+            for item in _load_metadata().values()
+        ]
+        if (
+            len(times) >= 2 and all(times)
+            and GOLD_CSV.is_file() and CURRENCY_CSV.is_file()
+            and (_utc_now() - min(times)).total_seconds() < interval
+        ):
+            return True
+        try:
+            rate_extractor.run_pipeline(crawl=True)
+        except Exception as exc:  # keep serving the previous snapshot
+            LOGGER.warning("TGJU refresh failed: %s", exc)
+            return False
+    return True
+
+
 def _canonical_asset(asset: str) -> tuple[str | None, str]:
     normalized = _normalize_digits(asset).strip().casefold()
     alias = ASSET_ALIASES.get(normalized)
@@ -217,7 +265,9 @@ def _build_record(
         "asset": slug,
         "name": name,
         "price": format(price, "f") if price is not None else None,
-        "currency": "IRR",
+        "currency": "USD" if (
+            slug in USD_SLUGS or "انس" in name or "اونس" in name
+        ) else "IRR",
         "unit": _unit_for(market, slug, name),
         "source": SOURCE_NAME,
         "source_url": SOURCE_URLS[market],
@@ -265,6 +315,7 @@ def list_latest_prices(
     """
     if max_age_seconds < 0:
         raise ValueError("max_age_seconds must be >= 0")
+    refresh_snapshots()
     markets = [market] if market else ["gold", "currency"]
     records: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -294,31 +345,46 @@ def get_latest_price(asset: str,*,market: str | None = None,max_age_seconds: int
 
     alias_market, lookup = _canonical_asset(asset)
     selected_market = market or alias_market
-    records = list_latest_prices(selected_market, max_age_seconds=max_age_seconds)
+    lookup = _normalize_name(lookup)
+    lookup = QUERY_WORDS.get(lookup, lookup)
+    # Load both markets (one crawl); the caller's market is only a preference,
+    # because the LLM sometimes guesses it wrong.
+    records = list_latest_prices(max_age_seconds=max_age_seconds)
 
-    # Exact slug match, then exact normalized name match.
-    match = next((r for r in records if r["asset"].casefold() == lookup), None)
-    if match is None:
-        match = next(
-            (r for r in records if _normalize_digits(r["name"]).casefold() == lookup),
-            None,
+    def pick(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        preferred = [r for r in found if r["market"] == selected_market]
+        return preferred or found
+
+    # Exact slug match, then exact name match, then every word of the query.
+    candidates = pick([r for r in records if r["asset"].casefold() == lookup])
+    if not candidates:
+        candidates = pick(
+            [r for r in records if _normalize_name(r["name"]) == lookup]
         )
-    if match is None:
-        # Last fallback: unique substring match. Ambiguity is an error rather
-        # than silently returning an arbitrary market instrument.
-        candidates = [
+    if not candidates:
+        words = lookup.split()
+        candidates = pick([
             r for r in records
-            if lookup in r["asset"].casefold()
-            or lookup in _normalize_digits(r["name"]).casefold()
-        ]
-        if len(candidates) == 1:
-            match = candidates[0]
-        elif len(candidates) > 1:
-            raise AssetNotFoundError(
-                f"Asset '{asset}' is ambiguous; use an exact TGJU slug."
-            )
-    if match is None:
+            if all(w in _normalize_name(r["name"]) or w in r["asset"].casefold()
+                   for w in words)
+        ])
+    if not candidates:
         raise AssetNotFoundError(f"Asset '{asset}' was not found in TGJU snapshots.")
+
+    # Rows with a price first, rial quotes before dollar quotes.
+    candidates.sort(key=lambda r: (
+        r["price"] is None,
+        r["currency"] != "IRR",
+        r["asset"] not in PREFERRED_SLUGS,
+    ))
+    match = dict(candidates[0])
+    # A generic query (e.g. "نقره") also returns the other matching rows.
+    others = [r for r in candidates[1:] if r["price"] is not None]
+    if others:
+        match["related"] = [
+            {k: r[k] for k in ("asset", "name", "price", "currency", "unit")}
+            for r in others[:MAX_RELATED]
+        ]
     if match["price"] is None:
         raise SnapshotUnavailableError(f"Price for '{asset}' is missing or invalid.")
     if match["is_stale"] and not allow_stale:

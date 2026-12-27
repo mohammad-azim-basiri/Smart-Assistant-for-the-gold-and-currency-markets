@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23282342'/%3E%3Cpath d='M32 6L38 25L57 32L38 39L32 58L26 39L7 32L26 25Z' fill='%23b8a4ff'/%3E%3C/svg%3E">
+  <title>Zarvan AI | دستیار بازار طلا و ارز</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">ز</div><div><strong>Zarvan AI</strong><small>دستیار هوشمند بازار</small></div></div>
+      <button id="new-chat" class="new-chat">＋ گفت‌وگوی جدید</button>
+      <div class="side-label">نمونه پرسش‌ها</div>
+      <button class="suggestion" data-prompt="عیار ۱۸ چیست و چه تفاوتی با عیار ۲۴ دارد؟">تفاوت عیار ۱۸ و ۲۴</button>
+      <button class="suggestion" data-prompt="قیمت هر گرم طلای ۱۸ عیار را بررسی کن.">قیمت طلای ۱۸ عیار</button>
+      <button class="suggestion" data-prompt="برای محاسبه ارزش ۵ گرم طلای ۱۸ عیار چه اطلاعاتی لازم است؟">محاسبه ارزش طلا</button>
+      <div class="sidebar-note">پاسخ‌های دانشی بر اساس اسناد بازیابی‌شده ارائه می‌شوند. قیمت‌ها ممکن است قدیمی باشند؛ زمان و وضعیت داده را بررسی کنید.</div>
+      <div class="side-bottom"><span class="status-dot"></span><span id="health-label">در حال بررسی سرویس…</span></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div><strong>گفت‌وگو با Zarvan</strong><span class="sub">پاسخ‌گویی مستند درباره بازار طلا و ارز</span></div>
+        <a href="/docs" target="_blank" rel="noreferrer">مستندات API ↗</a>
+      </header>
+
+      <section id="conversation" class="conversation">
+        <div id="welcome" class="welcome">
+          <div class="welcome-icon">✦</div>
+          <h1>سلام، چطور می‌تونم کمک کنم؟</h1>
+          <p>درباره طلا، ارز، مفاهیم بازار یا اطلاعات موجود در پایگاه دانش سؤال کن.</p>
+          <div class="welcome-cards">
+            <button data-prompt="تفاوت قیمت ریال و تومان چیست؟"><b>مفاهیم بازار</b><span>تفاوت ریال و تومان چیست؟</span></button>
+            <button data-prompt="برای قیمت طلای ۱۸ عیار چه منبعی استفاده می‌شود؟"><b>منابع قیمت</b><span>قیمت از چه منبعی می‌آید؟</span></button>
+            <button data-prompt="چطور می‌توانم ارزش مقدار مشخصی طلا را محاسبه کنم؟"><b>محاسبه</b><span>ارزش مقدار مشخصی طلا</span></button>
+          </div>
+        </div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+      </section>
+
+      <footer class="composer-wrap">
+        <form id="chat-form" class="composer">
+          <textarea id="message" rows="1" maxlength="4000" placeholder="پیامت را بنویس…" required></textarea>
+          <button id="send" type="submit" aria-label="ارسال پیام">↑</button>
+        </form>
+        <div class="disclaimer">Zarvan AI ممکن است اشتباه کند. اطلاعات قیمت، وضعیت تازگی و منابع را بررسی کنید.</div>
+      </footer>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
