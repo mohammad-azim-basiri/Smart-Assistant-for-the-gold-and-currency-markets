@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import hashlib
-import json
+import asyncio
 import logging
 import os
 import re
@@ -9,7 +8,6 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from threading import RLock
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
@@ -21,6 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
+from src.api.cache import TTLCache
+from src.api.cache_policy import CachingExecutor
 from src.tools import rate_service
 from src.tool_agent import format_answer
 
@@ -197,48 +197,6 @@ def parse_preview(preview: str) -> dict[str, Any] | None:
     }
 
 
-# ---------------------------- Small in-memory TTL cache ----------------------------
-
-class TTLCache:
-    """Process-local cache. Suitable for one API worker; not shared across replicas."""
-
-    def __init__(self):
-        self._data: dict[str, tuple[float, Any]] = {}
-        self._lock = RLock()
-
-    def get(self, key: str):
-        with self._lock:
-            item = self._data.get(key)
-            if item is None:
-                return None
-            expires_at, value = item
-            if expires_at <= time.monotonic():
-                self._data.pop(key, None)
-                return None
-            return value
-
-    def set(self, key: str, value: Any, ttl_seconds: int):
-        with self._lock:
-            self._data[key] = (time.monotonic() + ttl_seconds, value)
-
-    def pop(self, key: str):
-        with self._lock:
-            item = self._data.pop(key, None)
-            if item is None:
-                return None
-            expires_at, value = item
-            return value if expires_at > time.monotonic() else None
-
-    def clear(self):
-        with self._lock:
-            self._data.clear()
-
-
-def _cache_key(namespace: str, payload: dict) -> str:
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
-    return namespace + ":" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
 def create_app(application_factory=None, application=None) -> FastAPI:
     owned_application = application is None
 
@@ -251,7 +209,7 @@ def create_app(application_factory=None, application=None) -> FastAPI:
             else:
                 factory = application_factory
             app.state.application = factory()
-        app.state.cache = TTLCache()
+        app.state.cache = getattr(app.state.application, "cache", None) or TTLCache()
         try:
             yield
         finally:
@@ -272,7 +230,9 @@ def create_app(application_factory=None, application=None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.application = application
-    app.state.cache = TTLCache()
+    app.state.cache = getattr(application, "cache", None) or TTLCache()
+    # توکن تأیید ایمیل جداست تا با پاک‌کردن Cache از بین نرود
+    app.state.confirmations = TTLCache()
 
     origins = [
         item.strip()
@@ -370,23 +330,15 @@ def create_app(application_factory=None, application=None) -> FastAPI:
     @app.post("/api/v1/quote", response_model=QuoteAPIResponse, tags=["market"])
     async def quote(payload: QuoteRequest, request: Request):
         app_obj = get_application(request)
-        data = payload.model_dump()
-        key = _cache_key("quote", data)
-        cached = request.app.state.cache.get(key)
-        if cached is not None:
-            return {**cached, "cached": True, "request_id": request.state.request_id}
-
         result = await run_in_threadpool(
             app_obj.assistant.tool_agent.executor,
             "get_latest_quote",
-            {"asset": payload.asset, "market": payload.market},
+            {k: v for k, v in (("asset", payload.asset), ("market", payload.market)) if v},
         )
         if result.get("quote", {}).get("is_stale") and not payload.allow_stale:
             raise HTTPException(status_code=409, detail="قیمت موجود قدیمی است و allow_stale=false است.")
-        response = {"data": result, "cached": False, "request_id": request.state.request_id}
-        if result.get("status") in ("ok", "stale"):
-            request.app.state.cache.set(key, {"data": result}, 15)
-        return response
+        cached = result.get("cache", {}).get("hit", False)
+        return {"data": result, "cached": cached, "request_id": request.state.request_id}
 
     @app.post("/api/v1/calculate", response_model=CalculationAPIResponse, tags=["market"])
     async def calculate(payload: CalculationRequest, request: Request):
@@ -409,16 +361,28 @@ def create_app(application_factory=None, application=None) -> FastAPI:
     @app.post("/api/v1/divar/search", response_model=DivarSearchResponse, tags=["integrations"])
     async def divar_search(payload: DivarSearchRequest, request: Request):
         data = payload.model_dump(exclude_none=True)
-        key = _cache_key("divar", data)
-        cached = request.app.state.cache.get(key)
-        if cached is not None:
-            return {**cached, "cached": True, "request_id": request.state.request_id}
         from src.mcp.external import search_divar
-        result = await search_divar(data)
-        response = {"data": result, "cached": False, "request_id": request.state.request_id}
-        if result.get("status") in ("ok", "empty"):
-            request.app.state.cache.set(key, {"data": result}, 60)
-        return response
+        # search_divar از جنس async است؛ CachingExecutor در Thread جدا اجرایش می‌کند
+        executor = CachingExecutor(
+            lambda _name, args: asyncio.run(search_divar(args)), request.app.state.cache
+        )
+        result = await run_in_threadpool(executor, "search_divar_ads", data)
+        cached = result.get("cache", {}).get("hit", False)
+        return {"data": result, "cached": cached, "request_id": request.state.request_id}
+
+    @app.get("/api/v1/cache/stats", tags=["system"])
+    async def cache_stats(request: Request):
+        return request.app.state.cache.stats()
+
+    @app.post("/api/v1/cache/invalidate", tags=["system"])
+    async def cache_invalidate(
+        request: Request,
+        namespace: Literal["rag", "quote", "calc", "divar"] | None = None,
+    ):
+        token = os.getenv("CACHE_ADMIN_TOKEN")
+        if not token or request.headers.get("Authorization") != f"Bearer {token}":
+            raise HTTPException(status_code=403, detail="دسترسی مجاز نیست.")
+        return {"deleted": request.app.state.cache.invalidate(namespace)}
 
     @app.post("/api/v1/email-draft", response_model=EmailDraftResponse, tags=["integrations"])
     async def email_draft(payload: EmailDraftRequest, request: Request):
@@ -433,7 +397,7 @@ def create_app(application_factory=None, application=None) -> FastAPI:
 
         pending_confirmation = None
         if payload.confirmed:
-            pending_confirmation = request.app.state.cache.pop(
+            pending_confirmation = request.app.state.confirmations.pop(
                 "email-confirm:" + payload.confirmation_token
             )
             if (
@@ -491,7 +455,7 @@ def create_app(application_factory=None, application=None) -> FastAPI:
         next_token = None
         if captured_preview["value"] is not None and not created:
             next_token = str(uuid.uuid4())
-            request.app.state.cache.set(
+            request.app.state.confirmations.set(
                 "email-confirm:" + next_token,
                 {"message": payload.message, "preview": captured_preview["value"]},
                 300,

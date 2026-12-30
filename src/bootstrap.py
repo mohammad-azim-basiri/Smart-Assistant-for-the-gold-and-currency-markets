@@ -23,7 +23,10 @@ load_dotenv(PROJECT_ROOT / ".env", override=False)
 # ============================================================
 
 from src.assistant import Assistant
-from src.tool_agent import ToolAgent
+from src.tool_agent import ToolAgent, execute_tool
+from src.api.cache import TTLCache
+from src.api.cache_policy import CachingExecutor
+from src.rag.answer_cache import RagAnswerCache, prompt_fingerprint
 from src.routing.llm_router import LLMRouter
 from src.rag.embedding import EmbeddingModel
 from src.rag.vector_store import (
@@ -32,7 +35,7 @@ from src.rag.vector_store import (
     COLLECTION_NAME,
 )
 from src.rag.retriever import Retriever
-from src.rag.generator import Generator
+from src.rag.generator import Generator, SYSTEM_PROMPT
 
 
 logger = logging.getLogger(__name__)
@@ -243,6 +246,8 @@ class AssistantApplication:
     assistant: Assistant
     settings: AppSettings
 
+    cache: TTLCache | None = None
+
     _resources: list[Any] = field(default_factory=list,repr=False)
 
     _closed: bool = False
@@ -443,6 +448,16 @@ def build_application(
         # 6. Assistant / Orchestrator
         # ----------------------------------------------------
 
+        cache = TTLCache()
+        answer_cache = RagAnswerCache(cache, {
+            "model": os.getenv("GEMINI_MODEL"),
+            "prompt": prompt_fingerprint(SYSTEM_PROMPT),
+            "retrieval": settings.retrieval_method,
+            "reranker": os.getenv("RAG_RERANKER", "none"),
+            "chunker": settings.chunker_name,
+            "top_k": settings.top_k,
+        })
+
         assistant = Assistant(
 
             router=router,
@@ -455,7 +470,9 @@ def build_application(
 
             chunker_name=settings.chunker_name,
 
-            tool_agent=ToolAgent()
+            tool_agent=ToolAgent(executor=CachingExecutor(execute_tool, cache)),
+
+            answer_cache=answer_cache
         )
 
         logger.info(
@@ -487,6 +504,8 @@ def build_application(
             assistant=assistant,
 
             settings=settings,
+
+            cache=cache,
 
             _resources=resources
         )

@@ -1,4 +1,4 @@
-"""چرخه Tool Calling (بخش D).
+"""چرخه Tool Calling.
 
 مدل فقط ابزار و آرگومان‌ها را «پیشنهاد» می‌دهد؛ اجازه اجرا را Host صادر می‌کند.
 اجرای تکی:  python -m src.tool_agent
@@ -155,8 +155,14 @@ def is_wrong_substitute(message: str, result: dict) -> bool:
     return bool(found) and asks_ounce(message) and not asks_ounce(found)
 
 
+_COUNT = re.compile(r"\d|(?<![آ-ی])(?:یک|دو|سه|چهار|پنج|شش|هفت|هشت|ده)\s*(?:تا|آگهی|اگهی|مورد)")
+
+
 def fix_tool_choice(name: str, args: dict, message: str) -> tuple[str, dict]:
     """Host اشتباه‌های رایج مدل را در سؤال‌های محاسباتی اصلاح می‌کند."""
+    # اگر کاربر تعداد آگهی را نگفته، مدل حق ندارد آن را خودش تعیین کند
+    if name == "search_divar_ads" and not _COUNT.search(normalize(message)):
+        args = {**args, "limit": 5}
     if name not in ("get_latest_quote", "calculate_market_value"):
         return name, args
     text = normalize(message).translate(_DIGITS)
@@ -215,7 +221,8 @@ def format_answer(name: str, result: dict) -> str:
     if name == "search_divar_ads":
         if status == "error":
             return f"[منبع: دیوار] جست‌وجو ناموفق بود: {result.get('message')}"
-        lines = [f"[منبع: دیوار | زمان بازیابی: {result['retrieved_at']}]"]
+        note = " | از حافظه موقت" if (result.get("cache") or {}).get("hit") else ""
+        lines = [f"[منبع: دیوار | زمان بازیابی: {result['retrieved_at']}{note}]"]
         if status == "empty":
             lines.append("آگهی‌ای پیدا نشد. شهر، عبارت یا بازه قیمت را تغییر دهید.")
         for i, ad in enumerate(result["ads"], 1):
@@ -253,7 +260,9 @@ def format_answer(name: str, result: dict) -> str:
         answer += f"\n{result['disclaimer']}"
     if meta.get("is_stale"):
         answer += "\nهشدار: این داده قدیمی است."
-    return f"{answer}\n[منبع: {meta['source']} | زمان بازیابی: {meta['retrieved_at']}]"
+    cache = result.get("cache") or {}
+    note = " | از حافظه موقت" if cache.get("hit") else ""
+    return f"{answer}\n[منبع: {meta['source']} | زمان بازیابی: {meta['retrieved_at']}{note}]"
 
 
 # ---------------------------- Agent ----------------------------

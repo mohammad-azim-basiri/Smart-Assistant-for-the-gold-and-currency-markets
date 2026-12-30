@@ -1,0 +1,5 @@
+case,real_hits,miss_median_ms,hit_median_ms,improvement_percent
+rag,5/5,5260.2,1.0,100.0
+quote,5/5,3487.9,0.1,100.0
+calc,5/5,3487.5,0.1,100.0
+divar,5/5,3659.3,0.1,100.0

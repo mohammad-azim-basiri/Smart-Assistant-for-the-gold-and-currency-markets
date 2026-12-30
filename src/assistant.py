@@ -33,23 +33,45 @@ GREETING_RESPONSE = (
 FAREWELL_RESPONSE = "خدانگهدار! روز خوبی داشته باشید."
 
 _GREETINGS = (
-    "سلام علیکم", "سلام", "درود", "صبح بخیر", "ظهر بخیر", "عصر بخیر",
-    "وقت بخیر", "روز بخیر", "hello", "hi",
+    "سلام علیکم", "سلام و درود", "سلام و عرض ادب", "سلام و احترام",
+    "عرض سلام", "عرض ادب", "سلام", "سلامم", "سلاام", "سلااام", "سلم",
+    "علیک سلام", "درود بر شما", "درود", "صبح بخیر", "صبحتون بخیر",
+    "صبحت بخیر", "صبح شما بخیر", "صبح عالی بخیر", "ظهر بخیر", "ظهرتون بخیر",
+    "عصر بخیر", "عصرتون بخیر", "بعد از ظهر بخیر", "وقت بخیر", "وقتتون بخیر",
+    "وقتت بخیر", "وقت شما بخیر", "روز بخیر", "روزتون بخیر", "روزت بخیر",
+    "روز خوش", "حالت چطوره", "حال شما چطوره", "حالتون چطوره", "حالت خوبه",
+    "حالتون خوبه", "حال شما خوبه", "احوال شما", "احوالت چطوره", "چه خبر",
+    "چه خبرا", "خوبی", "خوبید", "خوبین", "خوب هستی", "خوب هستید",
+    "خوبی شما", "چطوری", "چطورید", "چطورین", "چطور هستی", "چطور هستید",
+    "hello", "hi", "hey", "salam", "dorood", "good morning",
+    "good afternoon", "good evening", "how are you",
 )
 _FAREWELLS = (
-    "خدا حافظ", "خداحافظ", "خدانگهدار", "خدا نگهدار", "شب بخیر",
-    "فعلا", "بدرود", "goodbye", "bye",
+    "خدا حافظ", "خداحافظ", "خداحافظی", "خدانگهدار", "خدا نگهدار",
+    "خدانگهدارت", "خدانگهدارتون", "خدا نگهدارت", "خدا نگهدارتون", "شب بخیر",
+    "شبتون بخیر", "شبت بخیر", "شب خوش", "شبتون خوش", "شب خوبی داشته باشی",
+    "شب خوبی داشته باشید", "روز خوبی داشته باشی", "روز خوبی داشته باشید",
+    "فعلا", "فعلا خداحافظ", "بدرود", "به امید دیدار", "تا بعد",
+    "تا دیدار بعد", "تا فردا", "میبینمت", "می بینمت", "مراقب خودت باش",
+    "مراقب خودتون باشید", "goodbye", "bye", "bye bye", "see you",
+    "good night", "khodahafez","ممنون","خیلی کمک کردی","thanks","take care baby","",
 )
 # واژه‌هایی که کنار سلام و خداحافظی می‌آیند و درخواست تازه‌ای نیستند
 _FILLERS = (
-    "خسته نباشید", "خسته نباشی", "حالت چطوره", "حال شما چطوره", "خوبی",
-    "خوبید", "چطوری", "ممنون", "مرسی", "متشکرم", "جان", "عزیز", "بر شما",
+    "خسته نباشید", "خسته نباشی", "ممنون", "ممنونم", "خیلی ممنون", "مرسی",
+    "متشکرم", "تشکر", "سپاس", "سپاسگزارم", "دمت گرم", "دمتون گرم",
+    "دست شما درد نکنه", "لطف کردی", "لطف کردید", "جان", "جانم", "عزیز",
+    "عزیزم", "دوست من", "رفیق", "داداش", "آقا", "خانم", "دوستان", "همگی",
+    "بر شما", "به شما", "شما", "خوب", "امیدوارم خوب باشی",
+    "امیدوارم خوب باشید", "ربات", "دستیار", "هوش مصنوعی", "thanks",
+    "thank you",
 )
 
 
 def _remove_phrases(text: str, phrases: tuple) -> tuple[str, bool]:
     found = False
-    for phrase in phrases:
+    # عبارت‌های بلندتر اول حذف شوند تا تکه‌ای از آن‌ها باقی نماند
+    for phrase in sorted(phrases, key=len, reverse=True):
         text, count = re.subn(rf"(?<!\S){phrase}(?!\S)", " ", text)
         found = found or count > 0
     return text, found
@@ -96,7 +118,8 @@ class Assistant:
         generator,
         top_k: int = 5,
         chunker_name: str = "semantic_bge_m3",
-        tool_agent=None
+        tool_agent=None,
+        answer_cache=None
     ):
         self.router = router
         self.retriever = retriever
@@ -104,6 +127,7 @@ class Assistant:
         self.top_k = top_k
         self.chunker_name = chunker_name
         self.tool_agent = tool_agent
+        self.answer_cache = answer_cache
 
     @staticmethod
     def _write_trace(trace: dict):
@@ -154,8 +178,18 @@ class Assistant:
             # سلام و خداحافظی بدون فراخوانی LLM پاسخ داده می‌شود
             greeting_answer = detect_greeting(user_message)
 
+            cached = (
+                self.answer_cache.get(user_message)
+                if self.answer_cache and not greeting_answer else None
+            )
+
             prediction = (
                 SimpleNamespace(
+                    route="rag", latency_ms=0.0,
+                    model="cache", provider="local"
+                )
+                if cached
+                else SimpleNamespace(
                     route="greeting", latency_ms=0.0,
                     model="rule-based", provider="local"
                 )
@@ -199,6 +233,12 @@ class Assistant:
             elif route == "clarification":
                 answer = CLARIFICATION_RESPONSE
 
+            elif route == "rag" and cached:
+                answer = cached["answer"]
+                retrieved_sources = cached["retrieved_sources"]
+                cited_sources = cached["cited_sources"]
+                finish_reason = cached["finish_reason"]
+
             elif route == "rag":
 
                 # 3. Retrieval + Embedding
@@ -239,6 +279,9 @@ class Assistant:
                 stage_latencies["generation_ms"] = (
                     generation_result.latency_ms
                 )
+
+                if self.answer_cache:
+                    self.answer_cache.set(user_message, generation_result)
 
             elif route in ("rate", "calculation", "divar", "email"):
 
@@ -301,6 +344,7 @@ class Assistant:
                 },
                 "answer": answer,
                 "stage_latencies_ms": stage_latencies,
+                "cache_hit": bool(cached),
                 "status": "success",
                 "error": None
             }
