@@ -1,0 +1,118 @@
+x-api-build: &api-build
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: zarvan-api:latest
+
+
+services:
+
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+
+    container_name: zarvan-qdrant
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:6333:6333"
+
+    volumes:
+      # Named volume: the vector database survives container restarts and rebuilds.
+      - qdrant_data:/qdrant/storage
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333' || exit 1"
+
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+    networks:
+      - zarvan-network
+
+
+  # One-shot job: copies points from the local database
+  # (data/processed/qdrant_db) into the Qdrant server volume on first start.
+  # If the server already has points, it does nothing.
+  qdrant-init:
+    <<: *api-build
+
+    container_name: zarvan-qdrant-init
+
+    entrypoint: ["python", "scripts/seed_qdrant.py"]
+
+    environment:
+      QDRANT_URL: http://qdrant:6333
+
+    volumes:
+      - ./data/processed/qdrant_db:/app/data/processed/qdrant_db
+
+    depends_on:
+      qdrant:
+        condition: service_healthy
+
+    restart: "no"
+
+    networks:
+      - zarvan-network
+
+
+  api:
+    <<: *api-build
+
+    container_name: zarvan-api
+
+    restart: unless-stopped
+
+    # Secrets stay in .env on the host. The file is gitignored and excluded
+    # from the image by .dockerignore. Docker secrets are also supported:
+    # set e.g. GROQ_API_KEY_FILE=/run/secrets/groq_api_key.
+    env_file:
+      - .env
+
+    environment:
+      QDRANT_URL: http://qdrant:6333
+
+    ports:
+      - "8000:8000"
+
+    volumes:
+      # Market price snapshots written at runtime (gold_prices.csv, market_data.csv).
+      - ./data/processed:/app/data/processed
+      # Downloaded Hugging Face embedding model (BAAI/bge-m3), cached between runs.
+      - hf_cache:/app/.cache/huggingface
+
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      qdrant-init:
+        condition: service_completed_successfully
+
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://127.0.0.1:8000/health
+
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+    networks:
+      - zarvan-network
+
+
+volumes:
+  qdrant_data:
+  hf_cache:
+
+
+networks:
+  zarvan-network:
+    driver: bridge

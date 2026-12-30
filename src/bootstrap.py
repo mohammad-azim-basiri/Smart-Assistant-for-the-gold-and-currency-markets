@@ -18,11 +18,36 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
+def load_secret_files() -> None:
+    """Load Docker secrets passed as ``<NAME>_FILE`` paths.
+
+    Example: ``GROQ_API_KEY_FILE=/run/secrets/groq_api_key`` sets
+    ``GROQ_API_KEY`` when it is not already set. Plain environment
+    variables from ``.env`` keep priority.
+    """
+    for name, path in list(os.environ.items()):
+        if not name.endswith("_FILE") or len(name) <= 5:
+            continue
+        target = name[:-5]
+        if os.getenv(target):
+            continue
+        try:
+            value = Path(path).read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if value:
+            os.environ[target] = value
+
+
+load_secret_files()
+
+
 # ============================================================
 # PROJECT COMPONENTS
 # ============================================================
 
 from src.assistant import Assistant
+from src.memory.store import MemoryStore
 from src.tool_agent import ToolAgent, execute_tool
 from src.api.cache import TTLCache
 from src.api.cache_policy import CachingExecutor
@@ -151,6 +176,24 @@ def build_generator(settings: AppSettings):
 
     return Generator()
 
+
+def history_llm(prompt: str) -> str:
+    from openai import OpenAI
+
+    client = OpenAI(
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            api_key=os.environ["GEMINI_API_KEY"].strip(),
+            timeout=90.0,
+            max_retries=2
+        )
+    response = client.chat.completions.create(
+        model=os.environ["GEMINI_MODEL"],
+        messages=[
+            {"role": "user", "content": prompt}
+        ]
+    )
+
+    return response.choices[0].message.content or "نتوانستم از روی تاریخچه جواب بدهم."
 
 # ============================================================
 # RETRIEVER REGISTRY
@@ -472,7 +515,11 @@ def build_application(
 
             tool_agent=ToolAgent(executor=CachingExecutor(execute_tool, cache)),
 
-            answer_cache=answer_cache
+            answer_cache=answer_cache,
+
+            memory=MemoryStore(PROJECT_ROOT / "data" / "memory.db"),
+
+            history_llm=history_llm
         )
 
         logger.info(

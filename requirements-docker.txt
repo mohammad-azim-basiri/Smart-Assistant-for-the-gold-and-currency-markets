@@ -1,0 +1,28 @@
+# Runtime dependencies for the FastAPI service inside Docker.
+# Local development keeps using requirements.txt (which includes CUDA torch
+# and ingestion/training tools that the API does not need).
+fastapi==0.168.0
+uvicorn==0.56.0
+python-dotenv==1.2.4
+
+# LLM providers
+groq==1.7.0
+openai==3.68.0
+
+# MCP
+mcp==2.3.0
+
+# RAG / vector store
+qdrant-client==1.20.1
+sentence-transformers==6.3.0
+transformers==5.27.1
+rank-bm25==0.2.2
+
+# CPU-only PyTorch (installed from https://download.pytorch.org/whl/cpu)
+torch==2.6.0+cpu
+
+# Tools
+jsonschema==4.26.0
+requests==2.34.2
+beautifulsoup4==4.15.0
+numpy==2.5.4

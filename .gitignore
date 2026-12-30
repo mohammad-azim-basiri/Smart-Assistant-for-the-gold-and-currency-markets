@@ -38,3 +38,8 @@ tmp/
 # OS
 .DS_Store
 Thumbs.db
+
+# Docker secrets
+secrets/
+data.zip
+project.zip

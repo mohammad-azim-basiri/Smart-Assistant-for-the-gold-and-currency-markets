@@ -8,5 +8,6 @@ class Route(str, Enum):
     CALCULATION = "calculation"
     DIVAR = "divar"
     EMAIL = "email"
+    HISTORY = "history"
     CLARIFICATION = "clarification"
     OUT_OF_SCOPE = "out_of_scope"
